@@ -1,6 +1,6 @@
 # Qualia Pro GPU runtime dependencies for google/cellgemma-e4b (BF16)
-# Install on Qualia GPU instance: pip install -r requirements-gpu.txt
-transformers>=5.0.0
+# Gemma 4 (Gemma4ForCausalLM) requires transformers>=5.18.0
+transformers>=5.18.0
 torch>=2.5.0
 accelerate>=1.2.0
 safetensors>=0.4.5

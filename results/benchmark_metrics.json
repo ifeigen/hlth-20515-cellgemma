@@ -1,15 +1,15 @@
 {
   "split_audit": {
-    "n_train": 1657,
+    "n_train": 1938,
     "n_test": 400,
-    "n_train_scaffolds": 1346,
-    "n_test_scaffolds": 172,
+    "n_train_scaffolds": 1551,
+    "n_test_scaffolds": 143,
     "scaffold_overlap": 0,
     "ridge_alpha_selected": 464.15888336127773
   },
   "B0_mean_shift": {
     "n": 400,
-    "n_pos_up": 49,
+    "n_pos_up": 50,
     "pearson_r": 0.0,
     "pearson_ci95": [
       0.0,
@@ -25,61 +25,61 @@
       0.5,
       0.5
     ],
-    "auprc_up": 0.1225,
-    "top10_precision": 0.0,
-    "top20_precision": 0.0,
-    "top50_precision": 0.0,
-    "rmse": 1.4064,
-    "mae": 1.0383
+    "auprc_up": 0.125,
+    "top10_precision": 0.125,
+    "top20_precision": 0.125,
+    "top50_precision": 0.125,
+    "rmse": 1.452,
+    "mae": 1.0734
   },
   "B1_morgan_ridge": {
     "n": 400,
-    "n_pos_up": 49,
-    "pearson_r": 0.1396,
+    "n_pos_up": 50,
+    "pearson_r": 0.1618,
     "pearson_ci95": [
-      0.0233,
-      0.2502
+      0.0509,
+      0.2717
     ],
-    "spearman_rho": 0.0888,
+    "spearman_rho": 0.1459,
     "spearman_ci95": [
-      -0.0142,
-      0.1902
+      0.0478,
+      0.243
     ],
-    "auroc_up": 0.6364,
+    "auroc_up": 0.6611,
     "auroc_ci95": [
-      0.5481,
-      0.7204
+      0.5823,
+      0.7419
     ],
-    "auprc_up": 0.2082,
-    "top10_precision": 0.4,
+    "auprc_up": 0.2181,
+    "top10_precision": 0.3,
     "top20_precision": 0.3,
-    "top50_precision": 0.2,
-    "rmse": 1.394,
-    "mae": 1.0323
+    "top50_precision": 0.26,
+    "rmse": 1.4353,
+    "mae": 1.0553
   },
   "B2_moa_mean": {
     "n": 400,
-    "n_pos_up": 49,
-    "pearson_r": 0.2117,
+    "n_pos_up": 50,
+    "pearson_r": 0.1732,
     "pearson_ci95": [
-      0.1029,
-      0.3121
+      0.0646,
+      0.2847
     ],
-    "spearman_rho": 0.1744,
+    "spearman_rho": 0.1961,
     "spearman_ci95": [
-      0.0751,
-      0.2641
+      0.1024,
+      0.2895
     ],
-    "auroc_up": 0.6741,
+    "auroc_up": 0.6443,
     "auroc_ci95": [
-      0.5934,
-      0.7492
+      0.5605,
+      0.7298
     ],
-    "auprc_up": 0.2986,
-    "top10_precision": 0.4,
-    "top20_precision": 0.45,
+    "auprc_up": 0.1933,
+    "top10_precision": 0.0,
+    "top20_precision": 0.25,
     "top50_precision": 0.26,
-    "rmse": 1.3924,
-    "mae": 1.0578
+    "rmse": 1.4695,
+    "mae": 1.1141
   }
 }
