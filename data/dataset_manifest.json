@@ -1,0 +1,78 @@
+{
+  "raw_datasets": {
+    "repurposing_drugs": {
+      "url": "https://s3.amazonaws.com/data.clue.io/repurposing/downloads/repurposing_drugs_20200324.txt",
+      "sha256": "9c3a08b9d4369fe4257dc9aa763d682fc5ef6b7dd0615534bb44f92b48bc287b",
+      "license": "CC-BY-4.0 (Broad CLUE Repurposing Hub)"
+    },
+    "repurposing_samples": {
+      "url": "https://s3.amazonaws.com/data.clue.io/repurposing/downloads/repurposing_samples_20200324.txt",
+      "sha256": "3324dfac93d19ceaeafbe7d9e466127709328777cb2f6c5a465740cd327088e9",
+      "license": "CC-BY-4.0 (Broad CLUE Repurposing Hub)"
+    },
+    "prism_lfc": {
+      "url": "https://ndownloader.figshare.com/files/20237709",
+      "sha256": "25efc741b372b30d38629cb139a388e989663fba597e55fff5f6c2bb7cdeb75a",
+      "license": "CC-BY-4.0 (Broad DepMap PRISM 19Q4)"
+    },
+    "depmap_model": {
+      "url": "https://ndownloader.figshare.com/files/51065297",
+      "sha256": "b7a0c1385e6cef30132b56aff61f1261d11e3f490490b355c430d32ee0dbdcfa",
+      "license": "CC-BY-4.0 (Broad DepMap 24Q4 Public)"
+    },
+    "hpa_sc": {
+      "url": "https://www.proteinatlas.org/download/tsv/rna_single_cell_type.tsv.zip",
+      "sha256": "2fdc5094f0182400e6a611ddf66b1251a4c703e45ae0ef72196fae62452160de",
+      "license": "CC-BY-SA-3.0 (Human Protein Atlas v24)"
+    },
+    "cg_md_tahoe": {
+      "url": "https://huggingface.co/google/cellgemma-e4b/resolve/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe/mean_delta_global.json",
+      "sha256": "a1aede845f37e3273573fcbc54173c479289d1486172c8796ca3c7063fba8407",
+      "license": "Apache-2.0 (google/cellgemma-e4b)"
+    },
+    "hpa_cellline": {
+      "url": "https://www.proteinatlas.org/download/tsv/rna_celline.tsv.zip",
+      "sha256": "e5b11779308c2720cfe89d9cb19932ad4c0c3fea0fa37e8c61a14d501995852a",
+      "license": "CC-BY-SA-3.0 (Human Protein Atlas v24 Cell Line RNA-seq)"
+    },
+    "sigcom_l1000_cp": {
+      "url": "https://maayanlab.cloud/sigcom-lincs/metadata-api/signatures/find",
+      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037",
+      "license": "CC-BY-4.0 (LINCS DCIC SigCom LINCS 2021 L1000 Level 5)"
+    }
+  },
+  "processed_files": {
+    "baselines_tissues.json": {
+      "size_bytes": 276613,
+      "sha256": "1df57df073cf6379b994fbceeea6db4438dd7e6b31421a4f145aac8f4b553110"
+    },
+    "l1000_breast_erbb2.csv": {
+      "size_bytes": 2032770,
+      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037"
+    },
+    "l1000_eval_panel.csv": {
+      "size_bytes": 93855,
+      "sha256": "3b08f432a44405240cde98134d9bb45f752bea76662e46a580c826dfd112def9"
+    },
+    "l1000_mcf7_24h_10uM.csv": {
+      "size_bytes": 497059,
+      "sha256": "40548a5579d64db4e6dc451dcaf723ef15a58ee036b2823c9c5964903f152123"
+    },
+    "prism_breast_viability.csv": {
+      "size_bytes": 854002,
+      "sha256": "adc1cbdc6437822e6aa4539c288159d1db0081ace9bbf75a22b9f122675899d8"
+    },
+    "repurposing_hub_all_smiles.csv": {
+      "size_bytes": 1857221,
+      "sha256": "b31a7392e2729f2ff54df30e5287152483646f77041d84b4d469fea097c06bcb"
+    },
+    "repurposing_hub_candidates.csv": {
+      "size_bytes": 871310,
+      "sha256": "3ea1107b7a10051c8a248a895013bac00624f97c63e37d7b148d726fe6ee6020"
+    }
+  },
+  "generated_utc": "2026-12-01T22:33:48Z",
+  "random_seed": 20515,
+  "cellgemma_model_id": "google/cellgemma-e4b",
+  "cellgemma_revision": "6212145e0131d3744171739ea5232afc6aaa7c76"
+}

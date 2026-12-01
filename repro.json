@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0",
+  "problem_id": "HLTH-20515",
+  "title": "CellGemma ERBB2 Upregulation Benchmark & Cardiomyocyte/Lung Safety Repurposing Screen (HER2-Low Breast Cancer)",
+  "entrypoint": {
+    "script": "src/evaluate_benchmark.py",
+    "command": "python src/evaluate_benchmark.py && python src/safety_and_rank.py",
+    "expected_runtime_minutes": 180
+  },
+  "environment": {
+    "python": "3.13.5",
+    "requirements": "requirements.txt",
+    "hardware": "Qualia Pro GPU (>=24 GB VRAM, bfloat16) for CellGemma inference; CPU (>=4 GB RAM) for data prep & verification"
+  },
+  "random_seed": 20515,
+  "deterministic_notes": "Fixed seed 20515 for Murcko-scaffold split, 1000x bootstrap CIs, and Stage 1 sampling (temperature=0.7, seeds 20515-20517 for multi-seed safety stability). Pinned google/cellgemma-e4b revision 6212145e0131d3744171739ea5232afc6aaa7c76.",
+  "datasets": [
+    {
+      "name": "cg_md_tahoe",
+      "url": "https://huggingface.co/google/cellgemma-e4b/resolve/6212145e0131d3744171739ea5232afc6aaa7c76/decoders/tahoe/mean_delta_global.json",
+      "sha256": "a1aede845f37e3273573fcbc54173c479289d1486172c8796ca3c7063fba8407",
+      "license": "Apache-2.0 (google/cellgemma-e4b)"
+    },
+    {
+      "name": "depmap_model",
+      "url": "https://ndownloader.figshare.com/files/51065297",
+      "sha256": "b7a0c1385e6cef30132b56aff61f1261d11e3f490490b355c430d32ee0dbdcfa",
+      "license": "CC-BY-4.0 (Broad DepMap 24Q4 Public)"
+    },
+    {
+      "name": "hpa_cellline",
+      "url": "https://www.proteinatlas.org/download/tsv/rna_celline.tsv.zip",
+      "sha256": "e5b11779308c2720cfe89d9cb19932ad4c0c3fea0fa37e8c61a14d501995852a",
+      "license": "CC-BY-SA-3.0 (Human Protein Atlas v24 Cell Line RNA-seq)"
+    },
+    {
+      "name": "hpa_sc",
+      "url": "https://www.proteinatlas.org/download/tsv/rna_single_cell_type.tsv.zip",
+      "sha256": "2fdc5094f0182400e6a611ddf66b1251a4c703e45ae0ef72196fae62452160de",
+      "license": "CC-BY-SA-3.0 (Human Protein Atlas v24)"
+    },
+    {
+      "name": "prism_lfc",
+      "url": "https://ndownloader.figshare.com/files/20237709",
+      "sha256": "25efc741b372b30d38629cb139a388e989663fba597e55fff5f6c2bb7cdeb75a",
+      "license": "CC-BY-4.0 (Broad DepMap PRISM 19Q4)"
+    },
+    {
+      "name": "repurposing_drugs",
+      "url": "https://s3.amazonaws.com/data.clue.io/repurposing/downloads/repurposing_drugs_20200324.txt",
+      "sha256": "9c3a08b9d4369fe4257dc9aa763d682fc5ef6b7dd0615534bb44f92b48bc287b",
+      "license": "CC-BY-4.0 (Broad CLUE Repurposing Hub)"
+    },
+    {
+      "name": "repurposing_samples",
+      "url": "https://s3.amazonaws.com/data.clue.io/repurposing/downloads/repurposing_samples_20200324.txt",
+      "sha256": "3324dfac93d19ceaeafbe7d9e466127709328777cb2f6c5a465740cd327088e9",
+      "license": "CC-BY-4.0 (Broad CLUE Repurposing Hub)"
+    },
+    {
+      "name": "sigcom_l1000_cp",
+      "url": "https://maayanlab.cloud/sigcom-lincs/metadata-api/signatures/find",
+      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037",
+      "license": "CC-BY-4.0 (LINCS DCIC SigCom LINCS 2021 L1000 Level 5)"
+    }
+  ],
+  "files": [
+    {
+      "path": "src/evaluate_benchmark.py",
+      "sha256": "93e6f4879daafc2d86d0c6d3aa752a3143a4c3a56faa8cf601b7d5066374c6ce"
+    },
+    {
+      "path": "requirements.txt",
+      "sha256": "ddef425a41b9047e639e711b637b4d1131633e319e5b55cdb3ad4e56eac888a9"
+    },
+    {
+      "path": "src/cellgemma_runner.py",
+      "sha256": "ec3aded16015f3c8c165d806d3fbcc60d008f2aa64ffcaceb9cb5d7f6cb1667e"
+    },
+    {
+      "path": "src/safety_and_rank.py",
+      "sha256": "2bcc3fc48a311ec02368537828c727a5ee7d54444ac44dd79b8c2d52b084e3c2"
+    },
+    {
+      "path": "src/prep_datasets.py",
+      "sha256": "56ad57db150cc7184fe52e2db24fed567e7167e428de1bd181525ef93ec4ecd4"
+    },
+    {
+      "path": "results/benchmark_metrics.json",
+      "sha256": "dc05d55c183b570cb7e745bffe8540db48613567377be8e95ab80fc4ba4df368"
+    }
+  ],
+  "claimed_results": [
+    {
+      "metric": "B1_morgan_ridge_spearman_rho",
+      "value": 0.0888,
+      "tolerance": 0.03,
+      "output_file": "results/benchmark_metrics.json"
+    },
+    {
+      "metric": "B2_moa_mean_spearman_rho",
+      "value": 0.1744,
+      "tolerance": 0.03,
+      "output_file": "results/benchmark_metrics.json"
+    }
+  ]
+}
