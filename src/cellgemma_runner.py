@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """Track 2: Self-contained Qualia Pro GPU inference runner for google/cellgemma-e4b.
 
-Implements the verbatim Stage 1 prompt template and Stage 2 ExpressionDecoder from
-google/cellgemma-e4b (pinned commit 6212145e0131d3744171739ea5232afc6aaa7c76).
+Implements the verbatim Stage 1 prompt template, Gemma 4 EOS/EOT stopping (<turn|>),
+left-padded batched generation, and Stage 2 ExpressionDecoder from google/cellgemma-e4b
+(pinned commit 6212145e0131d3744171739ea5232afc6aaa7c76).
 
 Features:
   - CLI stages: smoke | benchmark | screen | safety
-  - Checkpointed JSONL output flushed every --checkpoint-every (default 25) drugs;
-    automatically resumes by skipping completed (drug_key, tissue_key, seed) tuples.
-  - Logs pinned HF revision, model shard + decoder SHA-256s, GPU hardware, and
-    sampling parameters to results/run_provenance.json for unsolved-science compliance.
-  - Pure-Python prompt/parsing helpers are importable without torch/GPU for CPU tests.
+  - Default --max-new-tokens 8192 (official eval budget) with EOS=[eos, <turn|>] stopping
+  - Left-padded batched generation (--batch-size 4 default) for 3-5x GPU throughput
+  - Checkpointed JSONL output flushed every --checkpoint-every (default 25) items, plus
+    companion gzipped full raw Stage 1 text (results/<stage>_raw_tokens.jsonl.gz)
+  - Per-stage provenance merged into results/run_provenance.json (never overwrites prior stages)
+  - Pure-Python prompt/parsing/decoder-filtering helpers importable without torch/GPU
 """
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
+import importlib.metadata
 import json
 import os
 import pathlib
@@ -35,7 +39,12 @@ RESULTS_DIR = ROOT / "results"
 MODEL_ID = "google/cellgemma-e4b"
 PINNED_REVISION = "6212145e0131d3744171739ea5232afc6aaa7c76"
 DEFAULT_SEED = 20515
+DEFAULT_MAX_NEW_TOKENS = 8192
+DEFAULT_BATCH_SIZE = 4
 SAFETY_SEEDS = (20515, 20516, 20517)
+GEMMA4_EOT_TOKEN = "<turn|>"
+GEMMA4_EOT_FALLBACK_ID = 106
+GEMMA4_PAD_FALLBACK_ID = 0
 
 # Official verbatim preamble from google/cellgemma-e4b README.md
 PREAMBLE = (
@@ -82,7 +91,7 @@ SAFETY_CONTROLS = [
     "tanespimycin",
 ]
 
-# Tracked genes for compact JSONL storage (ERBB axis + 7 cardiomyocyte toxicity modules)
+# Tracked genes for compact JSONL summary (ERBB axis + 7 cardiomyocyte toxicity modules)
 TRACKED_GENES = [
     "ERBB2", "EGFR", "ERBB3", "ERBB4", "NRG1", "ESR1", "PGR",
     "NPPA", "NPPB", "MYH7", "MYH6",
@@ -95,6 +104,12 @@ TRACKED_GENES = [
 
 
 # --------------------------------------------------------------------------- pure CPU helpers (unit-tested)
+def deterministic_seed_u32(*parts: Any) -> int:
+    """Deterministic cross-process 32-bit seed via SHA-256 (never uses salted Python hash())."""
+    payload = "|".join(str(p) for p in parts).encode("utf-8")
+    return int.from_bytes(hashlib.sha256(payload).digest()[:4], "big")
+
+
 def format_small_molecule_perturbation(drug_name: str, smiles: str, concentration_um: float = 10.0) -> str:
     """Format drug perturbation strictly per google/cellgemma-e4b Best Practices."""
     conc_str = f"{concentration_um:g} uM"
@@ -123,6 +138,32 @@ def wrap_gemma4_turn(prompt: str) -> str:
     return f"<bos><|turn>user\n{prompt}<turn|>\n<|turn>model\n"
 
 
+def build_generate_kwargs(
+    eos_token_id: int,
+    eot_token_id: int | None,
+    pad_token_id: int | None,
+    temperature: float = 0.7,
+    max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+) -> dict[str, Any]:
+    """Build exact Hugging Face model.generate() kwargs matching google/cellgemma-e4b README.md.
+
+    - eos_token_id is [eos_id, eot_id] where eot_id is tokenizer.convert_tokens_to_ids('<turn|>') (106).
+    - pad_token_id is 0 (never eos_token_id).
+    """
+    eot = int(eot_token_id) if (eot_token_id is not None and int(eot_token_id) >= 0) else GEMMA4_EOT_FALLBACK_ID
+    eos_list = [int(eos_token_id)]
+    if eot not in eos_list:
+        eos_list.append(eot)
+    pad_id = int(pad_token_id) if (pad_token_id is not None and int(pad_token_id) >= 0) else GEMMA4_PAD_FALLBACK_ID
+    return {
+        "do_sample": True,
+        "temperature": float(temperature),
+        "max_new_tokens": int(max_new_tokens),
+        "eos_token_id": eos_list,
+        "pad_token_id": pad_id,
+    }
+
+
 def parse_stage1_residual(text: str, valid_genes: set[str] | None = None) -> tuple[list[str], list[str]]:
     """Parse ranked +GENE (up) and -GENE (down) tokens preserving first-seen rank order."""
     up: list[str] = []
@@ -143,6 +184,40 @@ def parse_stage1_residual(text: str, valid_genes: set[str] | None = None) -> tup
             seen_down.add(gene)
             down.append(gene)
     return up, down
+
+
+def filter_stage1_for_decoder(
+    up_genes: list[str],
+    down_genes: list[str],
+    decoder_genes: set[str],
+) -> tuple[list[str], list[str]]:
+    """Filter Stage 1 ranked genes strictly to a decoder's gene universe BEFORE computing rank/len."""
+    up_f = [g for g in up_genes if g in decoder_genes]
+    down_f = [g for g in down_genes if g in decoder_genes]
+    return up_f, down_f
+
+
+def build_decoder_gene_features(
+    up_genes: list[str],
+    down_genes: list[str],
+    decoder_genes: set[str],
+    gene: str,
+) -> list[float] | None:
+    """Build exact 12-dim Stage 2 ExpressionDecoder feature vector for one gene after universe filtering."""
+    up_f, down_f = filter_stage1_for_decoder(up_genes, down_genes, decoder_genes)
+    g = gene.upper()
+    is_up: float | None = None
+    rank = 0
+    if g in up_f:
+        is_up = 1.0
+        rank = up_f.index(g)
+    elif g in down_f:
+        is_up = 0.0
+        rank = down_f.index(g)
+    if is_up is None:
+        return None
+    task_oh = [0.0] * 7 + [1.0]  # mean_global residual task
+    return [is_up, float(rank), float(len(up_f)), float(len(down_f))] + task_oh
 
 
 def signed_reciprocal_rank(up_genes: list[str], down_genes: list[str], gene: str, k0: float = 10.0) -> float:
@@ -168,11 +243,57 @@ def extract_tracked_ranks(up_genes: list[str], down_genes: list[str]) -> dict[st
     return out
 
 
+def collect_pinned_requirements() -> list[str]:
+    """Collect exact installed name==version pins for provenance logging."""
+    pkgs = ("torch", "transformers", "accelerate", "safetensors", "huggingface_hub", "numpy", "pandas", "rdkit")
+    pins = []
+    for pkg in pkgs:
+        try:
+            ver = importlib.metadata.version(pkg)
+            pins.append(f"{pkg}=={ver}")
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    return pins
+
+
+def merge_stage_provenance(
+    out_path: pathlib.Path,
+    stage: str,
+    stage_payload: dict[str, Any],
+) -> dict[str, Any]:
+    """Merge per-stage provenance into results/run_provenance.json without overwriting prior stages."""
+    if out_path.exists():
+        try:
+            doc = json.loads(out_path.read_text(encoding="utf-8"))
+        except Exception:
+            doc = {}
+    else:
+        doc = {}
+    if "stages" not in doc or not isinstance(doc["stages"], dict):
+        doc = {
+            "model_id": MODEL_ID,
+            "revision": PINNED_REVISION,
+            "license": "Apache-2.0",
+            "honesty_label": "Computational prediction, not a lab result, and not for clinical use.",
+            "stages": {},
+        }
+    doc["updated_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    doc["stages"][stage] = stage_payload
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return doc
+
+
 # --------------------------------------------------------------------------- GPU engine (lazy torch import)
 class CellGemmaEngine:
     """Loads google/cellgemma-e4b (BF16) and dataset-specific ExpressionDecoders."""
 
-    def __init__(self, revision: str = PINNED_REVISION, max_new_tokens: int = 2048, temperature: float = 0.7):
+    def __init__(
+        self,
+        revision: str = PINNED_REVISION,
+        max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
+        temperature: float = 0.7,
+    ):
         import safetensors.torch
         import torch
         from huggingface_hub import hf_hub_download
@@ -183,19 +304,36 @@ class CellGemmaEngine:
         self.safetensors_torch = safetensors.torch
         self.hf_hub_download = hf_hub_download
         self.revision = revision
-        self.max_new_tokens = max_new_tokens
-        self.temperature = temperature
+        self.max_new_tokens = int(max_new_tokens)
+        self.temperature = float(temperature)
 
         print(f"[CellGemma] Loading {MODEL_ID}@{revision[:12]} in bfloat16...")
         t0 = time.time()
         self.tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, revision=revision)
+        # Left padding required for batched causal LM generation; pad_token_id must be 0 (never eos_token_id)
+        self.tokenizer.padding_side = "left"
+        if self.tokenizer.pad_token_id is None:
+            self.tokenizer.pad_token_id = GEMMA4_PAD_FALLBACK_ID
+        self.eot_token_id = self.tokenizer.convert_tokens_to_ids(GEMMA4_EOT_TOKEN)
+        self.gen_kwargs = build_generate_kwargs(
+            eos_token_id=self.tokenizer.eos_token_id,
+            eot_token_id=self.eot_token_id,
+            pad_token_id=self.tokenizer.pad_token_id,
+            temperature=self.temperature,
+            max_new_tokens=self.max_new_tokens,
+        )
+
         self.model = AutoModelForCausalLM.from_pretrained(
             MODEL_ID,
             revision=revision,
             device_map="auto",
             dtype=torch.bfloat16,
         ).eval()
-        print(f"[CellGemma] Loaded in {time.time() - t0:.1f}s on {self.device_summary()}")
+        print(
+            f"[CellGemma] Loaded in {time.time() - t0:.1f}s on {self.device_summary()} "
+            f"| eos_token_id={self.gen_kwargs['eos_token_id']} pad_token_id={self.gen_kwargs['pad_token_id']} "
+            f"max_new_tokens={self.max_new_tokens}"
+        )
 
         class ExpressionDecoder(nn.Module):
             """Verbatim Stage 2 MLP decoder from google/cellgemma-e4b README.md."""
@@ -222,7 +360,7 @@ class CellGemmaEngine:
                 return torch.where(x > 0, x, neg_delta) + eps
 
         self._ExpressionDecoder = ExpressionDecoder
-        self._decoders: dict[str, tuple[Any, dict[str, float]]] = {}
+        self._decoders: dict[str, tuple[Any, dict[str, float], set[str]]] = {}
 
     def device_summary(self) -> str:
         if self.torch.cuda.is_available():
@@ -231,7 +369,7 @@ class CellGemmaEngine:
             return f"{name} ({mem_gb:.1f} GB VRAM)"
         return "CPU"
 
-    def load_decoder(self, name: str) -> tuple[Any, dict[str, float]]:
+    def load_decoder(self, name: str) -> tuple[Any, dict[str, float], set[str]]:
         if name not in self._decoders:
             cfg_p = self.hf_hub_download(MODEL_ID, f"decoders/{name}/config.json", revision=self.revision)
             wt_p = self.hf_hub_download(MODEL_ID, f"decoders/{name}/model.safetensors", revision=self.revision)
@@ -241,26 +379,46 @@ class CellGemmaEngine:
             dec.load_state_dict(self.safetensors_torch.load_file(wt_p))
             dec.eval()
             md = {k.upper(): float(v) for k, v in json.loads(pathlib.Path(md_p).read_text(encoding="utf-8")).items()}
-            self._decoders[name] = (dec, md)
+            self._decoders[name] = (dec, md, set(md.keys()))
         return self._decoders[name]
 
-    def generate_stage1(self, prompt: str, seed: int) -> str:
+    def generate_stage1_batch(self, prompts: list[str], seed: int) -> list[tuple[str, int, bool]]:
+        """Left-padded batched generation returning [(stripped_text, n_gen_tokens, hit_max_new_tokens), ...]."""
         torch = self.torch
-        torch.manual_seed(seed)
+        torch.manual_seed(int(seed))
         if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed)
-        full_prompt = wrap_gemma4_turn(prompt)
-        inputs = self.tokenizer(full_prompt, return_tensors="pt", add_special_tokens=False).to(self.model.device)
+            torch.cuda.manual_seed_all(int(seed))
+        wrapped = [wrap_gemma4_turn(p) for p in prompts]
+        inputs = self.tokenizer(
+            wrapped,
+            return_tensors="pt",
+            padding=True,
+            add_special_tokens=False,
+        ).to(self.model.device)
+        prompt_len = int(inputs["input_ids"].shape[1])
         with torch.inference_mode():
-            out_ids = self.model.generate(
-                **inputs,
-                do_sample=True,
-                temperature=self.temperature,
-                max_new_tokens=self.max_new_tokens,
-                pad_token_id=self.tokenizer.eos_token_id,
-            )
-        gen_ids = out_ids[0, inputs["input_ids"].shape[1]:]
-        return self.tokenizer.decode(gen_ids, skip_special_tokens=True)
+            out_ids = self.model.generate(**inputs, **self.gen_kwargs)
+
+        eos_set = set(self.gen_kwargs["eos_token_id"])
+        pad_id = int(self.gen_kwargs["pad_token_id"])
+        results: list[tuple[str, int, bool]] = []
+        for b in range(len(prompts)):
+            gen_seq = out_ids[b, prompt_len:].tolist()
+            # Count tokens up to (and excluding) first EOS/EOT or trailing pad
+            ended_with_eos = False
+            trimmed: list[int] = []
+            for tid in gen_seq:
+                if tid in eos_set:
+                    ended_with_eos = True
+                    break
+                if tid == pad_id:
+                    break
+                trimmed.append(tid)
+            n_gen = len(trimmed)
+            hit_max = (not ended_with_eos) and (len(gen_seq) >= self.max_new_tokens)
+            text = self.tokenizer.decode(trimmed, skip_special_tokens=True).strip()
+            results.append((text, n_gen, hit_max))
+        return results
 
     def decode_stage2_gene(
         self,
@@ -270,23 +428,14 @@ class CellGemmaEngine:
         gene: str,
         ctrl_val: float,
     ) -> float:
-        """Compute Stage 2 continuous residual + mean_delta for a single gene (exact README formula)."""
-        dec, md = self.load_decoder(decoder_name)
+        """Compute Stage 2 continuous LFC for one gene after filtering tokens strictly to decoder universe."""
+        dec, md, valid_genes = self.load_decoder(decoder_name)
         g = gene.upper()
         mean_d = float(md.get(g, 0.0))
         baseline_val = max(0.0, float(ctrl_val) + mean_d)
-        is_up: float | None = None
-        rank = 0
-        if g in up_genes:
-            is_up = 1.0
-            rank = up_genes.index(g)
-        elif g in down_genes:
-            is_up = 0.0
-            rank = down_genes.index(g)
-        if is_up is None:
+        feat = build_decoder_gene_features(up_genes, down_genes, valid_genes, g)
+        if feat is None:
             return round(baseline_val - float(ctrl_val), 6)
-        task_oh = [0.0] * 7 + [1.0]
-        feat = [is_up, float(rank), float(len(up_genes)), float(len(down_genes))] + task_oh
         with self.torch.no_grad():
             delta = dec(
                 self.torch.tensor([feat], dtype=self.torch.float32),
@@ -295,9 +444,15 @@ class CellGemmaEngine:
         pred_expr = baseline_val + float(delta.cpu().numpy().flatten()[0])
         return round(pred_expr - float(ctrl_val), 6)
 
-    def write_provenance(self, out_path: pathlib.Path, stage: str, decoders_used: list[str]) -> None:
-        import transformers
-
+    def record_stage_provenance(
+        self,
+        out_path: pathlib.Path,
+        stage: str,
+        decoders_used: list[str],
+        seeds_used: list[int],
+        batch_size: int,
+        output_files: list[str],
+    ) -> dict[str, Any]:
         weights_list = [
             {"path": p, "sha256": PINNED_WEIGHT_SHA256[p]}
             for p in (
@@ -310,29 +465,31 @@ class CellGemmaEngine:
             dp = f"decoders/{d}/model.safetensors"
             if dp in PINNED_WEIGHT_SHA256:
                 weights_list.append({"path": dp, "sha256": PINNED_WEIGHT_SHA256[dp]})
-        prov = {
+
+        stage_payload = {
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "stage": stage,
-            "model_id": MODEL_ID,
-            "revision": self.revision,
-            "license": "Apache-2.0",
+            "command": " ".join(sys.argv),
+            "decoders_used": sorted(set(decoders_used)),
             "weights": weights_list,
             "sampling": {
                 "do_sample": True,
                 "temperature": self.temperature,
                 "max_new_tokens": self.max_new_tokens,
+                "eos_token_id": self.gen_kwargs["eos_token_id"],
+                "pad_token_id": self.gen_kwargs["pad_token_id"],
+                "batch_size": int(batch_size),
+                "seed": int(seeds_used[0]) if seeds_used else DEFAULT_SEED,
+                "seeds": sorted(set(int(s) for s in seeds_used)),
             },
             "environment": {
                 "python_version": platform.python_version(),
-                "torch_version": self.torch.__version__,
-                "transformers_version": transformers.__version__,
+                "requirements": ", ".join(collect_pinned_requirements()),
                 "hardware": self.device_summary(),
                 "dtype": "bfloat16",
             },
-            "honesty_label": "Computational prediction, not a lab result, and not for clinical use.",
+            "output_files": output_files,
         }
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(prov, indent=2) + "\n", encoding="utf-8")
+        return merge_stage_provenance(out_path, stage, stage_payload)
 
 
 # --------------------------------------------------------------------------- Checkpoint helpers
@@ -358,17 +515,27 @@ def run_batch(
     jobs: list[dict[str, Any]],
     baselines: dict[str, Any],
     out_path: pathlib.Path,
+    raw_tokens_path: pathlib.Path | None = None,
     checkpoint_every: int = 25,
+    batch_size: int = DEFAULT_BATCH_SIZE,
     dry_run: bool = False,
 ) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if raw_tokens_path is None:
+        raw_tokens_path = out_path.with_name(out_path.stem + "_raw_tokens.jsonl.gz")
+    raw_tokens_path.parent.mkdir(parents=True, exist_ok=True)
+
     completed = load_completed_keys(out_path)
     pending = [j for j in jobs if (j["drug_key"], j["tissue_key"], int(j["seed"])) not in completed]
-    print(f"[run] {out_path.name}: total={len(jobs)}, already_done={len(completed)}, pending={len(pending)}")
+    print(
+        f"[run] {out_path.name}: total={len(jobs)}, already_done={len(completed)}, "
+        f"pending={len(pending)}, batch_size={batch_size}"
+    )
     if not pending:
         return 0
 
     buf: list[dict[str, Any]] = []
+    raw_buf: list[dict[str, Any]] = []
     t_start = time.time()
     n_written = 0
 
@@ -381,63 +548,103 @@ def run_batch(
                 fh.write(json.dumps(item, ensure_ascii=False) + "\n")
             fh.flush()
             os.fsync(fh.fileno())
+        with gzip.open(raw_tokens_path, "at", encoding="utf-8") as gfh:
+            for ritem in raw_buf:
+                gfh.write(json.dumps(ritem, ensure_ascii=False) + "\n")
         n_written += len(buf)
         buf.clear()
+        raw_buf.clear()
 
-    for i, job in enumerate(pending, 1):
-        prof = baselines[job["tissue_key"]]
-        pert_txt = format_small_molecule_perturbation(
-            job["drug_name"], job["smiles"], float(job.get("concentration_um", 10.0))
-        )
-        prompt = build_prompt(pert_txt, prof["source_top1000"], prof["mean_global_top1000"])
+    # Group contiguous micro-batches sharing the same seed so torch.manual_seed(seed) is exact
+    bs = max(1, int(batch_size))
+    idx = 0
+    processed = 0
+    while idx < len(pending):
+        cur_seed = int(pending[idx]["seed"])
+        micro: list[dict[str, Any]] = []
+        while idx < len(pending) and len(micro) < bs and int(pending[idx]["seed"]) == cur_seed:
+            micro.append(pending[idx])
+            idx += 1
+
+        prompts = []
+        profs = []
+        for job in micro:
+            prof = baselines[job["tissue_key"]]
+            profs.append(prof)
+            pert_txt = format_small_molecule_perturbation(
+                job["drug_name"], job["smiles"], float(job.get("concentration_um", 10.0))
+            )
+            prompts.append(build_prompt(pert_txt, prof["source_top1000"], prof["mean_global_top1000"]))
+
         t0 = time.time()
-
         if dry_run or engine is None:
-            # Deterministic synthetic token sequence ONLY in explicit --dry-run test mode
-            rng = np.random.default_rng(abs(hash((job["drug_key"], job["tissue_key"], job["seed"]))) % (2**31))
-            if rng.random() > 0.5:
-                gen_text = "+ERBB2 +ERBB3 -MYC +EGFR"
-            else:
-                gen_text = "-ERBB2 +HSPA1A -ESR1"
-            up, down = parse_stage1_residual(gen_text)
-            stage2_lfc = round(float(rng.normal(0.0, 0.25)), 5) if job.get("use_stage2", False) else None
+            gen_outputs: list[tuple[str, int, bool]] = []
+            for job in micro:
+                rng = np.random.default_rng(deterministic_seed_u32(job["drug_key"], job["tissue_key"], job["seed"]))
+                if rng.random() > 0.5:
+                    gen_text = "+ERBB2 +ERBB3 -MYC +EGFR"
+                else:
+                    gen_text = "-ERBB2 +HSPA1A -ESR1"
+                gen_outputs.append((gen_text, len(gen_text.split()) * 2, False))
         else:
-            gen_text = engine.generate_stage1(prompt, seed=int(job["seed"]))
+            gen_outputs = engine.generate_stage1_batch(prompts, seed=cur_seed)
+        dt_per_item = round((time.time() - t0) / max(len(micro), 1), 3)
+
+        for job, prof, (gen_text, n_gen_tok, hit_max) in zip(micro, profs, gen_outputs):
             up, down = parse_stage1_residual(gen_text)
             stage2_lfc = None
             if job.get("use_stage2", False):
-                dec_name = str(job.get("decoder_name") or prof["decoder_reference"])
-                ctrl_erbb2 = float(prof.get("erbb2_ctrl_log1p") or 0.0)
-                stage2_lfc = engine.decode_stage2_gene(dec_name, up, down, "ERBB2", ctrl_erbb2)
+                if dry_run or engine is None:
+                    rng = np.random.default_rng(deterministic_seed_u32("lfc", job["drug_key"], job["seed"]))
+                    stage2_lfc = round(float(rng.normal(0.0, 0.25)), 5)
+                else:
+                    dec_name = str(job.get("decoder_name") or prof["decoder_reference"])
+                    ctrl_erbb2 = float(prof.get("erbb2_ctrl_log1p") or 0.0)
+                    stage2_lfc = engine.decode_stage2_gene(dec_name, up, down, "ERBB2", ctrl_erbb2)
 
-        dt = round(time.time() - t0, 3)
-        rec = {
-            "drug_key": job["drug_key"],
-            "drug_name": job["drug_name"],
-            "inchikey": job.get("inchikey", ""),
-            "smiles": job["smiles"],
-            "concentration_um": float(job.get("concentration_um", 10.0)),
-            "tissue_key": job["tissue_key"],
-            "decoder_name": job.get("decoder_name") or prof["decoder_reference"],
-            "seed": int(job["seed"]),
-            "n_up_genes": len(up),
-            "n_down_genes": len(down),
-            "erbb2_srr": signed_reciprocal_rank(up, down, "ERBB2"),
-            "erbb2_stage2_lfc": stage2_lfc,
-            "tracked_genes": extract_tracked_ranks(up, down),
-            "top25_up": up[:25],
-            "top25_down": down[:25],
-            "elapsed_sec": dt,
-            "dry_run": bool(dry_run),
-        }
-        buf.append(rec)
-        if len(buf) >= checkpoint_every or i == len(pending):
+            rec = {
+                "drug_key": job["drug_key"],
+                "drug_name": job["drug_name"],
+                "inchikey": job.get("inchikey", ""),
+                "smiles": job["smiles"],
+                "concentration_um": float(job.get("concentration_um", 10.0)),
+                "tissue_key": job["tissue_key"],
+                "decoder_name": job.get("decoder_name") or prof["decoder_reference"],
+                "seed": int(job["seed"]),
+                "n_up_genes": len(up),
+                "n_down_genes": len(down),
+                "n_generated_tokens": int(n_gen_tok),
+                "hit_max_new_tokens": bool(hit_max),
+                "erbb2_srr": signed_reciprocal_rank(up, down, "ERBB2"),
+                "erbb2_stage2_lfc": stage2_lfc,
+                "tracked_genes": extract_tracked_ranks(up, down),
+                "top25_up": up[:25],
+                "top25_down": down[:25],
+                "elapsed_sec": dt_per_item,
+                "dry_run": bool(dry_run),
+            }
+            buf.append(rec)
+            raw_buf.append({
+                "drug_key": job["drug_key"],
+                "drug_name": job["drug_name"],
+                "tissue_key": job["tissue_key"],
+                "seed": int(job["seed"]),
+                "n_generated_tokens": int(n_gen_tok),
+                "hit_max_new_tokens": bool(hit_max),
+                "raw_text": gen_text,
+            })
+            processed += 1
+
+        if len(buf) >= checkpoint_every or processed == len(pending):
+            last_rec = buf[-1]
             flush_buf()
-            rate = i / max(time.time() - t_start, 1e-6)
-            eta_min = (len(pending) - i) / max(rate, 1e-6) / 60.0
+            rate = processed / max(time.time() - t_start, 1e-6)
+            eta_min = (len(pending) - processed) / max(rate, 1e-6) / 60.0
             print(
-                f"  [checkpoint {i}/{len(pending)}] {job['drug_name']} ({job['tissue_key']}) "
-                f"erbb2_srr={rec['erbb2_srr']:+.4f} lfc={stage2_lfc} ({dt:.2f}s/item, ETA {eta_min:.1f}m)",
+                f"  [checkpoint {processed}/{len(pending)}] {last_rec['drug_name']} ({last_rec['tissue_key']}) "
+                f"erbb2_srr={last_rec['erbb2_srr']:+.4f} lfc={last_rec['erbb2_stage2_lfc']} "
+                f"toks={last_rec['n_generated_tokens']} hit_max={last_rec['hit_max_new_tokens']} "
+                f"({dt_per_item:.2f}s/item, ETA {eta_min:.1f}m)",
                 flush=True,
             )
     return n_written
@@ -489,7 +696,6 @@ def build_benchmark_jobs() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     sp_path = DATA_DIR / "sciplex_mcf7_erbb2.csv"
     if sp_path.exists():
         sp_df = pd.read_csv(sp_path, dtype=str).fillna("")
-        # Strictly single dose: 10000 nM (10 uM) matching L1000
         sp_10 = sp_df[(sp_df["dose_nM"] == "10000") & (sp_df["parent_smiles"].str.len() > 2)].drop_duplicates("inchikey")
         for _, r in sp_10.iterrows():
             sciplex_jobs.append({
@@ -507,7 +713,6 @@ def build_benchmark_jobs() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
 
 
 def build_screen_jobs(hub_df: pd.DataFrame, max_drugs: int | None = None) -> list[dict[str, Any]]:
-    # Prioritize sci_check_pass == True, Launched first, then Phase 3
     df = hub_df.copy()
     df["is_launched"] = df["clinical_phase"].str.contains("Launched", na=False).astype(int)
     df["sci_ok"] = df["sci_check_pass"].astype(str).str.lower().isin(["true", "1"]).astype(int)
@@ -524,7 +729,7 @@ def build_screen_jobs(hub_df: pd.DataFrame, max_drugs: int | None = None) -> lis
             "concentration_um": 10.0,
             "tissue_key": "mcf7_tahoe_proxy",
             "decoder_name": "tahoe",
-            "use_stage2": False,  # Stage 1 assay-portable residual rank for fast screening
+            "use_stage2": False,
             "seed": DEFAULT_SEED,
         })
     return jobs
@@ -535,7 +740,6 @@ def build_safety_jobs(hub_df: pd.DataFrame, top_k: int = 60) -> list[dict[str, A
     assert screen_path.exists(), f"Run --stage screen first ({screen_path} not found)!"
     recs = [json.loads(l) for l in screen_path.read_text(encoding="utf-8").splitlines() if l.strip()]
     df_s = pd.DataFrame(recs)
-    # Rank by erbb2_srr descending
     top_hits = df_s.sort_values("erbb2_srr", ascending=False).drop_duplicates("drug_key").head(top_k)
 
     selected: dict[str, dict[str, str]] = {}
@@ -547,7 +751,6 @@ def build_safety_jobs(hub_df: pd.DataFrame, top_k: int = 60) -> list[dict[str, A
             "smiles": r["smiles"],
         }
 
-    # Always include 10 safety/oncology reference controls
     by_low = hub_df.set_index(hub_df["pert_iname"].str.lower())
     for cname in SAFETY_CONTROLS:
         if cname in by_low.index:
@@ -563,31 +766,38 @@ def build_safety_jobs(hub_df: pd.DataFrame, top_k: int = 60) -> list[dict[str, A
             })
 
     tissues = ["mcf7_tahoe_proxy", "cardiomyocyte_healthy", "lung_at1_healthy", "lung_at2_healthy"]
+    # Order by seed outer loop so micro-batches share the same seed cleanly
     jobs = []
-    for item in selected.values():
+    for sd in SAFETY_SEEDS:
         for tk in tissues:
-            for sd in SAFETY_SEEDS:
+            for item in selected.values():
                 jobs.append({
                     **item,
                     "concentration_um": 10.0,
                     "tissue_key": tk,
                     "decoder_name": "tahoe",
-                    "use_stage2": False,  # Stage 1 assay-portable ranks for primary tissues!
+                    "use_stage2": False,
                     "seed": sd,
                 })
     return jobs
 
 
-def main() -> int:
+def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Qualia Pro GPU runner for HLTH-20515 CellGemma screening")
     ap.add_argument("--stage", required=True, choices=["smoke", "benchmark", "screen", "safety"])
     ap.add_argument("--checkpoint-every", type=int, default=25)
-    ap.add_argument("--max-new-tokens", type=int, default=2048, help="2048 covers full DEG list rapidly; set 8192 for official max")
+    ap.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    ap.add_argument("--max-new-tokens", type=int, default=DEFAULT_MAX_NEW_TOKENS)
     ap.add_argument("--temperature", type=float, default=0.7)
-    ap.add_argument("--max-drugs", type=int, default=None, help="Optional cap for screen stage")
+    ap.add_argument("--max-drugs", type=int, default=None, help="Optional cap for screen/benchmark stage")
     ap.add_argument("--top-k-safety", type=int, default=60, help="Top ERBB2-boosting hits forwarded to CM+Lung safety screen")
     ap.add_argument("--dry-run", action="store_true", help="CPU mock mode for verifier testing (no GPU/weights loaded)")
-    args = ap.parse_args()
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_arg_parser()
+    args = ap.parse_args(argv)
 
     baselines = json.loads((DATA_DIR / "baselines_tissues.json").read_text(encoding="utf-8"))
     hub_df = pd.read_csv(DATA_DIR / "repurposing_hub_candidates.csv", dtype=str).fillna("")
@@ -598,31 +808,49 @@ def main() -> int:
         temperature=args.temperature,
     )
 
+    prov_path = RESULTS_DIR / "run_provenance.json"
     if args.stage == "smoke":
         jobs = build_smoke_jobs(hub_df)
-        run_batch(engine, jobs, baselines, RESULTS_DIR / "smoke_mcf7.jsonl", checkpoint_every=5, dry_run=args.dry_run)
+        out_p = RESULTS_DIR / "smoke_mcf7.jsonl"
+        raw_p = RESULTS_DIR / "smoke_raw_tokens.jsonl.gz"
+        run_batch(engine, jobs, baselines, out_p, raw_p, checkpoint_every=5, batch_size=args.batch_size, dry_run=args.dry_run)
         if engine:
-            engine.write_provenance(RESULTS_DIR / "run_provenance.json", "smoke", ["l1000"])
+            engine.record_stage_provenance(prov_path, "smoke", ["l1000"], [DEFAULT_SEED], args.batch_size, [out_p.name, raw_p.name])
     elif args.stage == "benchmark":
         l1000_jobs, sciplex_jobs = build_benchmark_jobs()
         if args.max_drugs:
             l1000_jobs = l1000_jobs[: args.max_drugs]
             sciplex_jobs = sciplex_jobs[: args.max_drugs]
-        run_batch(engine, l1000_jobs, baselines, RESULTS_DIR / "benchmark_l1000_mcf7.jsonl", args.checkpoint_every, args.dry_run)
+        actual_decoders: list[str] = []
+        outputs: list[str] = []
+        if l1000_jobs:
+            out_l = RESULTS_DIR / "benchmark_l1000_mcf7.jsonl"
+            raw_l = RESULTS_DIR / "benchmark_raw_tokens.jsonl.gz"
+            run_batch(engine, l1000_jobs, baselines, out_l, raw_l, args.checkpoint_every, args.batch_size, args.dry_run)
+            actual_decoders.append("l1000")
+            outputs.extend([out_l.name, raw_l.name])
         if sciplex_jobs:
-            run_batch(engine, sciplex_jobs, baselines, RESULTS_DIR / "benchmark_sciplex_mcf7.jsonl", args.checkpoint_every, args.dry_run)
+            out_s = RESULTS_DIR / "benchmark_sciplex_mcf7.jsonl"
+            raw_s = RESULTS_DIR / "benchmark_sciplex_raw_tokens.jsonl.gz"
+            run_batch(engine, sciplex_jobs, baselines, out_s, raw_s, args.checkpoint_every, args.batch_size, args.dry_run)
+            actual_decoders.append("sciplex")
+            outputs.extend([out_s.name, raw_s.name])
         if engine:
-            engine.write_provenance(RESULTS_DIR / "run_provenance.json", "benchmark", ["l1000", "sciplex"])
+            engine.record_stage_provenance(prov_path, "benchmark", actual_decoders, [DEFAULT_SEED], args.batch_size, outputs)
     elif args.stage == "screen":
         jobs = build_screen_jobs(hub_df, max_drugs=args.max_drugs)
-        run_batch(engine, jobs, baselines, RESULTS_DIR / "screen_mcf7_raw.jsonl", args.checkpoint_every, args.dry_run)
+        out_p = RESULTS_DIR / "screen_mcf7_raw.jsonl"
+        raw_p = RESULTS_DIR / "screen_raw_tokens.jsonl.gz"
+        run_batch(engine, jobs, baselines, out_p, raw_p, args.checkpoint_every, args.batch_size, args.dry_run)
         if engine:
-            engine.write_provenance(RESULTS_DIR / "run_provenance.json", "screen", ["tahoe"])
+            engine.record_stage_provenance(prov_path, "screen", ["tahoe"], [DEFAULT_SEED], args.batch_size, [out_p.name, raw_p.name])
     elif args.stage == "safety":
         jobs = build_safety_jobs(hub_df, top_k=args.top_k_safety)
-        run_batch(engine, jobs, baselines, RESULTS_DIR / "safety_screen_raw.jsonl", args.checkpoint_every, args.dry_run)
+        out_p = RESULTS_DIR / "safety_screen_raw.jsonl"
+        raw_p = RESULTS_DIR / "safety_raw_tokens.jsonl.gz"
+        run_batch(engine, jobs, baselines, out_p, raw_p, args.checkpoint_every, args.batch_size, args.dry_run)
         if engine:
-            engine.write_provenance(RESULTS_DIR / "run_provenance.json", "safety", ["tahoe"])
+            engine.record_stage_provenance(prov_path, "safety", ["tahoe"], list(SAFETY_SEEDS), args.batch_size, [out_p.name, raw_p.name])
 
     print(f"[DONE] Stage '{args.stage}' completed.")
     return 0

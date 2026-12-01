@@ -37,26 +37,26 @@
     },
     "sigcom_l1000_cp": {
       "url": "https://maayanlab.cloud/sigcom-lincs/metadata-api/signatures/find",
-      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037",
+      "sha256": "41564b9f19307e9262ce0f5a9d86ab85468bbec9b9c6c043e3e0b353765005dc",
       "license": "CC-BY-4.0 (LINCS DCIC SigCom LINCS 2021 L1000 Level 5)"
     }
   },
   "processed_files": {
     "baselines_tissues.json": {
-      "size_bytes": 276613,
-      "sha256": "1df57df073cf6379b994fbceeea6db4438dd7e6b31421a4f145aac8f4b553110"
+      "size_bytes": 278116,
+      "sha256": "f2247039e6a7442077a02759433f6ec1b79b64c4910206898e68feed29746210"
     },
     "l1000_breast_erbb2.csv": {
-      "size_bytes": 2032770,
-      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037"
+      "size_bytes": 1982000,
+      "sha256": "41564b9f19307e9262ce0f5a9d86ab85468bbec9b9c6c043e3e0b353765005dc"
     },
     "l1000_eval_panel.csv": {
-      "size_bytes": 93855,
-      "sha256": "3b08f432a44405240cde98134d9bb45f752bea76662e46a580c826dfd112def9"
+      "size_bytes": 92689,
+      "sha256": "d47e473d275a33016455ca59826c743b1366cdd19faf6e01fd8f5415309b7e42"
     },
     "l1000_mcf7_24h_10uM.csv": {
-      "size_bytes": 497059,
-      "sha256": "40548a5579d64db4e6dc451dcaf723ef15a58ee036b2823c9c5964903f152123"
+      "size_bytes": 565886,
+      "sha256": "ed9b5529ad3eff919380a7d4a523d117592b78cf3c83d3955b144cd007f4c7aa"
     },
     "prism_breast_viability.csv": {
       "size_bytes": 854002,
@@ -71,7 +71,7 @@
       "sha256": "3ea1107b7a10051c8a248a895013bac00624f97c63e37d7b148d726fe6ee6020"
     }
   },
-  "generated_utc": "2026-12-01T22:33:48Z",
+  "generated_utc": "2026-12-01T23:06:35Z",
   "random_seed": 20515,
   "cellgemma_model_id": "google/cellgemma-e4b",
   "cellgemma_revision": "6212145e0131d3744171739ea5232afc6aaa7c76"

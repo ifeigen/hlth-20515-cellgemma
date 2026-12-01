@@ -60,14 +60,14 @@
     {
       "name": "sigcom_l1000_cp",
       "url": "https://maayanlab.cloud/sigcom-lincs/metadata-api/signatures/find",
-      "sha256": "eadf2d9fb74ab3bb918f3790af31fcb1240ff4e4598ea7c6602ecece5de1b037",
+      "sha256": "41564b9f19307e9262ce0f5a9d86ab85468bbec9b9c6c043e3e0b353765005dc",
       "license": "CC-BY-4.0 (LINCS DCIC SigCom LINCS 2021 L1000 Level 5)"
     }
   ],
   "files": [
     {
       "path": "src/evaluate_benchmark.py",
-      "sha256": "93e6f4879daafc2d86d0c6d3aa752a3143a4c3a56faa8cf601b7d5066374c6ce"
+      "sha256": "4da6d2191b6d4c67c79bf36bedc1ee5edcbd140792fe819deb0b2eea7890d9f5"
     },
     {
       "path": "requirements.txt",
@@ -75,31 +75,31 @@
     },
     {
       "path": "src/cellgemma_runner.py",
-      "sha256": "ec3aded16015f3c8c165d806d3fbcc60d008f2aa64ffcaceb9cb5d7f6cb1667e"
+      "sha256": "6c049124f8cda168b6380aa9948dab5e675c9fa45c645b5d47255eefb82da974"
     },
     {
       "path": "src/safety_and_rank.py",
-      "sha256": "2bcc3fc48a311ec02368537828c727a5ee7d54444ac44dd79b8c2d52b084e3c2"
+      "sha256": "988d3c8dfb31ff9501bf600fcc5663d9a00f18861da5f7bebd8cb2390c1f441b"
     },
     {
       "path": "src/prep_datasets.py",
-      "sha256": "56ad57db150cc7184fe52e2db24fed567e7167e428de1bd181525ef93ec4ecd4"
+      "sha256": "06a67eeafe98016eac84b2c140f4a564190a87a224e1faedb23e89dea77068f0"
     },
     {
       "path": "results/benchmark_metrics.json",
-      "sha256": "dc05d55c183b570cb7e745bffe8540db48613567377be8e95ab80fc4ba4df368"
+      "sha256": "bbe7f99559fb484cf2beebdb24120bd2d0e7e34a2148a62b526e33b1996e6ff7"
     }
   ],
   "claimed_results": [
     {
       "metric": "B1_morgan_ridge_spearman_rho",
-      "value": 0.0888,
+      "value": 0.1459,
       "tolerance": 0.03,
       "output_file": "results/benchmark_metrics.json"
     },
     {
       "metric": "B2_moa_mean_spearman_rho",
-      "value": 0.1744,
+      "value": 0.1961,
       "tolerance": 0.03,
       "output_file": "results/benchmark_metrics.json"
     }

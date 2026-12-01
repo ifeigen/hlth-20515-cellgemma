@@ -386,17 +386,33 @@ def step_l1000(manifest: dict[str, Any]) -> None:
                 break
         print(f"  SigCom LINCS {cell_line} (24 h @ 10 uM): {cell_count} signatures")
 
-    # 4. Pre-join to Repurposing Hub & cap replicates per (cell_id, inchikey) to 2 (prioritizing biological controls + Launched/Phase 3)
+    # 4. Deduplicate paginated SigCom LINCS records strictly by (id, persistent_id, cmap_id) BEFORE replicate capping
+    dedup_sigs: list[dict[str, Any]] = []
+    seen_uids: set[str] = set()
+    seen_urls: set[str] = set()
+    seen_cmaps: set[str] = set()
+    for s in all_sigs:
+        uid = str(s.get("id", ""))
+        meta = s.get("meta", {})
+        url = str(meta.get("persistent_id", ""))
+        cmap = str(meta.get("cmap_id") or uid)
+        if not url or uid in seen_uids or url in seen_urls or cmap in seen_cmaps:
+            continue
+        seen_uids.add(uid)
+        seen_urls.add(url)
+        seen_cmaps.add(cmap)
+        dedup_sigs.append(s)
+    print(f"  Deduplicated SigCom LINCS signatures: {len(dedup_sigs)} unique / {len(all_sigs)} raw paginated")
+
+    # Pre-join to Repurposing Hub & cap replicates per (cell_id, inchikey) to 2 (MCF7) / 1 (BT20, MDAMB231)
     hub_all = pd.read_csv(DATA_DIR / "repurposing_hub_all_smiles.csv", dtype=str).fillna("")
     hub_by_name = hub_all.drop_duplicates("pert_iname").set_index(hub_all["pert_iname"].str.lower())
     hub_by_brd = hub_all[hub_all["broad_prefix"] != ""].drop_duplicates("broad_prefix").set_index("broad_prefix")
 
     matched_sigs: list[tuple[dict[str, Any], pd.Series]] = []
     rep_counts: dict[tuple[str, str], int] = defaultdict(int)
-    for s in all_sigs:
+    for s in dedup_sigs:
         meta = s.get("meta", {})
-        if not meta.get("persistent_id"):
-            continue
         cell_id = str(meta.get("cell_line", ""))
         if cell_id not in ("MCF7", "BT20", "MDAMB231"):
             continue
@@ -415,7 +431,7 @@ def step_l1000(manifest: dict[str, Any]) -> None:
             continue
         rep_counts[(cell_id, ik)] += 1
         matched_sigs.append((s, hr))
-    print(f"  Matched Repurposing-Hub valid-SMILES signatures (capped <=2 reps/drug in MCF7): {len(matched_sigs)} / {len(all_sigs)}")
+    print(f"  Matched Repurposing-Hub valid-SMILES signatures (capped <=2 reps/drug in MCF7): {len(matched_sigs)} / {len(dedup_sigs)}")
 
     # 5. Parallel fetch of exact LINCS Level 5 Characteristic Direction TSVs directly from AWS S3
     from concurrent.futures import ThreadPoolExecutor
@@ -757,20 +773,62 @@ def step_tissues(manifest: dict[str, Any]) -> None:
         "lung_at2_healthy": "Alveolar cells type 2",
     }
 
-    def build_profile(expr_by_gene: dict[str, float], mean_deltas: dict[str, float], source_label: str, decoder_ref: str) -> dict[str, Any]:
-        # Restrict strictly to decoder protein-coding gene universe
+    L1000_LEVEL3_MEAN = 7.7254
+    L1000_LEVEL3_STD = 2.7428
+    TAHOE_LIBSIZE_SUM = 1543.0
+
+    def build_profile(
+        raw_expr_by_gene: dict[str, float],
+        mean_deltas: dict[str, float],
+        source_label: str,
+        decoder_ref: str,
+        scale_mode: str,
+    ) -> dict[str, Any]:
+        """Build calibrated baseline profile strictly over the decoder protein-coding gene universe.
+
+        scale_mode:
+          - 'tahoe_1543': library-size normalize raw expression over decoder universe to sum == 1543.0, then log1p
+            (matches google/cellgemma-e4b controls_sample['tahoe'] where sum(expm1(expr)) == 1543.0).
+          - 'l1000_level3': quantile-map raw expression over decoder universe onto L1000 Level 3 distribution
+            (mean=7.7254, std=2.7428, clipped >= 0) matching decoders/l1000 BatchNorm1d input scale.
+          - 'log1p_1e4': standard library-size 1e4 + log1p (sciplex).
+        """
         genes = sorted(mean_deltas.keys())
-        ctrl = np.array([max(0.0, float(expr_by_gene.get(g, 0.0))) for g in genes], dtype=np.float32)
+        raw_vec = np.array([max(0.0, float(raw_expr_by_gene.get(g, 0.0))) for g in genes], dtype=np.float64)
+        tot = float(raw_vec.sum())
+        assert tot > 0.0, f"Empty expression vector for {source_label}"
+
+        if scale_mode == "tahoe_1543":
+            ctrl = np.log1p(TAHOE_LIBSIZE_SUM * raw_vec / tot).astype(np.float32)
+        elif scale_mode == "l1000_level3":
+            # Map library-size normalized log1p(1e4 * frac) onto exact L1000 Level 3 distribution
+            # (mean=7.7254, std=2.7428, >=0), matching decoders/l1000 BatchNorm1d input scale (overlap ~951/1000)
+            log_expr = np.log1p(1e4 * raw_vec / tot)
+            z = (log_expr - float(log_expr.mean())) / (float(log_expr.std()) or 1.0)
+            mapped = np.clip(L1000_LEVEL3_MEAN + L1000_LEVEL3_STD * z, 0.0, None)
+            ctrl = mapped.astype(np.float32)
+        elif scale_mode == "log1p_1e4":
+            ctrl = np.log1p(1e4 * raw_vec / tot).astype(np.float32)
+        else:
+            raise ValueError(f"Unknown scale_mode: {scale_mode}")
+
         md = np.array([mean_deltas[g] for g in genes], dtype=np.float32)
         baseline = np.maximum(0.0, ctrl + md)
         src_top = [genes[i] for i in np.argsort(ctrl)[::-1] if ctrl[i] > 0][:1000]
         mg_top = [genes[i] for i in np.argsort(baseline)[::-1] if baseline[i] > 0][:1000]
+        overlap = len(set(src_top) & set(mg_top))
         erbb2_idx = genes.index("ERBB2") if "ERBB2" in genes else -1
+        sum_expm1 = float(np.expm1(ctrl.astype(np.float64)).sum()) if scale_mode != "l1000_level3" else None
         return {
             "source_description": source_label,
             "decoder_reference": decoder_ref,
+            "scale_mode": scale_mode,
             "n_universe_genes": len(genes),
-            "n_expressed_genes": int((ctrl > 0).sum()),
+            "n_expressed_genes": int((raw_vec > 0).sum()),
+            "ctrl_mean": round(float(ctrl.mean()), 5),
+            "ctrl_std": round(float(ctrl.std()), 5),
+            "sum_expm1_ctrl": round(sum_expm1, 4) if sum_expm1 is not None else None,
+            "source_vs_mg_overlap": int(overlap),
             "erbb2_ctrl_log1p": round(float(ctrl[erbb2_idx]), 5) if erbb2_idx >= 0 else None,
             "erbb2_in_source_top1000": "ERBB2" in src_top,
             "erbb2_source_rank": (src_top.index("ERBB2") + 1) if "ERBB2" in src_top else None,
@@ -783,19 +841,19 @@ def step_tissues(manifest: dict[str, Any]) -> None:
     for key, hpa_ct in target_cell_types.items():
         sub = hpa_df[hpa_df["Cell type"].str.lower() == hpa_ct.lower()]
         assert len(sub) > 1000, f"Cell type {hpa_ct} not found in HPA!"
-        # Convert nCPM/nTPM to library-size normalized (1e4 scale) + log1p matching CellGemma preprocessing
         sub_agg = sub.groupby(sub["Gene name"].str.upper())[val_col].sum()
-        tot = float(sub_agg.sum())
-        expr_log1p = {g: math.log1p(1e4 * float(v) / tot) for g, v in sub_agg.items() if v > 0}
+        raw_dict = {g: float(v) for g, v in sub_agg.items() if v > 0}
         profiles[key] = build_profile(
-            expr_log1p,
+            raw_dict,
             md_tahoe,
             f"Human Protein Atlas Single-Cell Atlas (derived from HCA/HLCA primary scRNA-seq): {hpa_ct}",
             "tahoe",
+            scale_mode="tahoe_1543",
         )
         print(
             f"  {key} ({hpa_ct}): expressed={profiles[key]['n_expressed_genes']}, "
-            f"ERBB2_log1p={profiles[key]['erbb2_ctrl_log1p']}, in_top1000={profiles[key]['erbb2_in_source_top1000']}"
+            f"sum_expm1={profiles[key]['sum_expm1_ctrl']}, ERBB2={profiles[key]['erbb2_ctrl_log1p']}, "
+            f"overlap={profiles[key]['source_vs_mg_overlap']}/1000"
         )
 
     # Stream HPA Cell Line RNA-seq atlas (chunked <100 MB RAM) for real MCF-7, MDA-MB-231, BT-20, T-47D, SK-BR-3 baselines
@@ -825,28 +883,54 @@ def step_tissues(manifest: dict[str, Any]) -> None:
                             line_sums[slug][g] += val
 
     for cl_name, slug in target_lines.items():
-        gdict = line_sums[slug]
-        tot = float(sum(gdict.values()))
-        if tot <= 0:
+        gdict = dict(line_sums[slug])
+        if sum(gdict.values()) <= 0:
             print(f"  [warn] Cell line {cl_name} not found in HPA cell line atlas")
             continue
-        expr_log1p = {g: math.log1p(1e4 * float(v) / tot) for g, v in gdict.items() if v > 0}
         if slug == "mcf7":
             profiles["mcf7_l1000_proxy"] = build_profile(
-                expr_log1p, md_l1000, f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) paired with l1000 mean_delta_global", "l1000"
+                gdict,
+                md_l1000,
+                f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) quantile-mapped to L1000 Level 3 (mean=7.7254, std=2.7428) + l1000 mean_delta_global",
+                "l1000",
+                scale_mode="l1000_level3",
             )
             profiles["mcf7_tahoe_proxy"] = build_profile(
-                expr_log1p, md_tahoe, f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) paired with tahoe mean_delta_global", "tahoe"
+                gdict,
+                md_tahoe,
+                f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) normalized to tahoe sum=1543.0 + tahoe mean_delta_global",
+                "tahoe",
+                scale_mode="tahoe_1543",
             )
             profiles["mcf7_sciplex_vehicle"] = build_profile(
-                expr_log1p, md_sciplex, f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) paired with sciplex mean_delta_global", "sciplex"
+                gdict,
+                md_sciplex,
+                f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) paired with sciplex mean_delta_global",
+                "sciplex",
+                scale_mode="log1p_1e4",
             )
-            print(f"  MCF-7 baseline built: ERBB2_log1p={profiles['mcf7_l1000_proxy']['erbb2_ctrl_log1p']} (l1000/tahoe/sciplex)")
+            print(
+                f"  MCF-7 l1000_proxy: mean={profiles['mcf7_l1000_proxy']['ctrl_mean']}, "
+                f"std={profiles['mcf7_l1000_proxy']['ctrl_std']}, ERBB2={profiles['mcf7_l1000_proxy']['erbb2_ctrl_log1p']}, "
+                f"overlap={profiles['mcf7_l1000_proxy']['source_vs_mg_overlap']}/1000"
+            )
+            print(
+                f"  MCF-7 tahoe_proxy: sum_expm1={profiles['mcf7_tahoe_proxy']['sum_expm1_ctrl']}, "
+                f"ERBB2={profiles['mcf7_tahoe_proxy']['erbb2_ctrl_log1p']}, "
+                f"overlap={profiles['mcf7_tahoe_proxy']['source_vs_mg_overlap']}/1000"
+            )
         else:
             profiles[f"{slug}_tahoe_proxy"] = build_profile(
-                expr_log1p, md_tahoe, f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) paired with tahoe mean_delta_global", "tahoe"
+                gdict,
+                md_tahoe,
+                f"Human Protein Atlas Cell Line RNA-seq ({cl_name}) normalized to tahoe sum=1543.0 + tahoe mean_delta_global",
+                "tahoe",
+                scale_mode="tahoe_1543",
             )
-            print(f"  {cl_name} baseline built: ERBB2_log1p={profiles[f'{slug}_tahoe_proxy']['erbb2_ctrl_log1p']}")
+            print(
+                f"  {cl_name} tahoe_proxy: sum_expm1={profiles[f'{slug}_tahoe_proxy']['sum_expm1_ctrl']}, "
+                f"ERBB2={profiles[f'{slug}_tahoe_proxy']['erbb2_ctrl_log1p']}"
+            )
 
     out_prof = DATA_DIR / "baselines_tissues.json"
     out_prof.write_text(json.dumps(profiles, indent=2) + "\n", encoding="utf-8")

@@ -51,6 +51,9 @@ def smiles_to_ecfp4(smiles_list: list[str], n_bits: int = 2048) -> np.ndarray:
 def top_k_precision(y_true_bin: np.ndarray, y_score: np.ndarray, k: int) -> float:
     if len(y_true_bin) == 0:
         return float("nan")
+    # Constant predictor has no ranking signal: expected top-k precision equals random base rate
+    if float(np.std(y_score)) < 1e-12:
+        return float(np.mean(y_true_bin))
     kk = min(k, len(y_true_bin))
     idx = np.argsort(y_score)[::-1][:kk]
     return float(np.mean(y_true_bin[idx]))
