@@ -1,0 +1,53 @@
+# Large raw data downloads (NEVER commit multi-GB genomics / atlas files)
+*.gctx
+*.gctx.gz
+*.h5ad
+*.h5ad.gz
+*.h5
+*.hdf5
+*.mtx
+*.mtx.gz
+*.fastq
+*.fastq.gz
+*.bam
+*.tar.gz
+*.zip
+data/raw/
+raw_data/
+
+# Hugging Face / PyTorch model caches & weights
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+.cache/
+hf_cache/
+models/
+
+# Python / Jupyter artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# LaTeX build intermediates (keep .tex and final .pdf)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.bbl
+paper/*.blg
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+.env
