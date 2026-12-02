@@ -8,7 +8,7 @@
     "expected_runtime_minutes": 180
   },
   "environment": {
-    "python": "3.13.5",
+    "python": "3.12.15",
     "requirements": "requirements.txt",
     "hardware": "Qualia Pro GPU (>=24 GB VRAM, bfloat16) for CellGemma inference; CPU (>=4 GB RAM) for data prep & verification"
   },
@@ -87,10 +87,38 @@
     },
     {
       "path": "results/benchmark_metrics.json",
-      "sha256": "bbe7f99559fb484cf2beebdb24120bd2d0e7e34a2148a62b526e33b1996e6ff7"
+      "sha256": "c8308c41f5ce8fc57efffae216a50f4441fd6d48b691728d532939e4aa95cf89"
+    },
+    {
+      "path": "results/safety_summary.json",
+      "sha256": "a7f05384c2b6ab9364ae419894ec19a2a4a03fea80ae8d0786179c5b49b432a0"
+    },
+    {
+      "path": "results/shortlist_final.csv",
+      "sha256": "37b0ff2ae2bca22a172a14d0ce3414808629ef541e30a1b3f5ff095702b60f6a"
+    },
+    {
+      "path": "results/shortlist_candidates.smi",
+      "sha256": "16301f35663a8359d9f37b5059d410acfadf12b76dc67516c1bc4b9ed4f10103"
+    },
+    {
+      "path": "results/run_provenance.json",
+      "sha256": "787bfae269dec00673980661204100c2c098b9c67d089bc4837e3a130843d1a2"
     }
   ],
   "claimed_results": [
+    {
+      "metric": "CellGemma_Stage2_LFC_L1000_spearman_rho",
+      "value": 0.1084,
+      "tolerance": 0.03,
+      "output_file": "results/benchmark_metrics.json"
+    },
+    {
+      "metric": "CellGemma_Stage1_SRR_L1000_spearman_rho",
+      "value": 0.1213,
+      "tolerance": 0.03,
+      "output_file": "results/benchmark_metrics.json"
+    },
     {
       "metric": "B1_morgan_ridge_spearman_rho",
       "value": 0.1459,

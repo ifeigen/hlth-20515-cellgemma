@@ -1,0 +1,98 @@
+{
+  "n_evaluated": 59,
+  "n_complete_tissues": 59,
+  "n_passed_all_filters": 35,
+  "shortlist_count": 10,
+  "top_candidates": [
+    {
+      "drug_name": "resveratrol",
+      "clinical_phase": "Launched",
+      "moa": "cytochrome P450 inhibitor|SIRT activator",
+      "tsi_combined": 0.029318,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.022906,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "doravirine",
+      "clinical_phase": "Launched",
+      "moa": "non-nucleoside reverse transcriptase inhibitor",
+      "tsi_combined": 0.003948,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "unmeasured"
+    },
+    {
+      "drug_name": "sunitinib",
+      "clinical_phase": "Launched",
+      "moa": "FLT3 inhibitor|KIT inhibitor|PDGFR tyrosine kinase receptor inhibitor|RET tyrosine kinase inhibitor|VEGFR inhibitor",
+      "tsi_combined": 0.006142,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.006081,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "caprylic-acid",
+      "clinical_phase": "Launched",
+      "moa": "",
+      "tsi_combined": 0.002858,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "roxarsone",
+      "clinical_phase": "Launched",
+      "moa": "antiprotozoal agent",
+      "tsi_combined": 0.002107,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "tinidazole",
+      "clinical_phase": "Launched",
+      "moa": "antiprotozoal agent",
+      "tsi_combined": 0.001764,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "carazolol",
+      "clinical_phase": "Launched",
+      "moa": "adrenergic receptor antagonist",
+      "tsi_combined": 0.001626,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "riociguat",
+      "clinical_phase": "Launched",
+      "moa": "guanylate cyclase stimulant",
+      "tsi_combined": 0.000508,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "metaproterenol",
+      "clinical_phase": "Launched",
+      "moa": "adrenergic receptor agonist",
+      "tsi_combined": 0.00028,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.0,
+      "prism_status": "measured"
+    },
+    {
+      "drug_name": "rivastigmine",
+      "clinical_phase": "Launched",
+      "moa": "acetylcholinesterase inhibitor",
+      "tsi_combined": 0.001572,
+      "cm_erbb2_abs_srr_mean": 0.0,
+      "cm_cardiotox_score": 0.003108,
+      "prism_status": "measured"
+    }
+  ]
+}
