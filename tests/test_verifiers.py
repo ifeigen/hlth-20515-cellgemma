@@ -222,14 +222,18 @@ def test_b0_constant_top_k_precision_base_rate_and_bootstrap():
 # --------------------------------------------------------------------------- 5. Safety anti-cancellation, completeness & PRISM status
 def test_safety_rejects_incomplete_tissues_and_sign_canceling_cm_seeds(tmp_path):
     hub_df = pd.read_csv(DATA_DIR / "repurposing_hub_candidates.csv", dtype=str).fillna("")
-    # Pick 3 clean sci_check_pass non-liability drugs
+    # Pick 3 clean sci_check_pass non-liability non-control systemic organic drugs
     clean_pool = hub_df[
         (hub_df["sci_check_pass"].str.lower() == "true")
         & (hub_df["liability_flag"] == "")
+        & (hub_df["control_tag"] == "")
+        & (~hub_df["pert_iname"].str.lower().isin(safety_mod.NON_SYSTEMIC_EXCLUSIONS.keys()))
+        & (hub_df["qed"].astype(float) >= 0.5)
+        & (hub_df["lipinski_violations"].astype(int) <= 1)
     ].head(3).reset_index(drop=True)
     d_good, d_cancel, d_incomp = clean_pool.iloc[0], clean_pool.iloc[1], clean_pool.iloc[2]
 
-    def rec(row, tk, seed, srr):
+    def rec(row, tk, seed, srr, n_tok=4000):
         return {
             "drug_key": row["inchikey"],
             "drug_name": row["pert_iname"],
@@ -237,32 +241,37 @@ def test_safety_rejects_incomplete_tissues_and_sign_canceling_cm_seeds(tmp_path)
             "smiles": row["canonical_smiles"],
             "tissue_key": tk,
             "seed": seed,
+            "n_generated_tokens": n_tok,
             "erbb2_srr": srr,
             "tracked_genes": {},
         }
 
     records = [
-        # d_good: complete, strong MCF7 up, strictly neutral CM & Lung
+        # d_good: complete, >=2 pos MCF7 seeds, >=2 non-collapsed neutral CM seeds & Lung
         rec(d_good, "mcf7_tahoe_proxy", 20515, +0.08),
-        rec(d_good, "cardiomyocyte_healthy", 20515, 0.0),
+        rec(d_good, "mcf7_tahoe_proxy", 20516, +0.07),
+        rec(d_good, "cardiomyocyte_healthy", 20515, 0.0, n_tok=4000),
+        rec(d_good, "cardiomyocyte_healthy", 20516, 0.0, n_tok=4000),
         rec(d_good, "lung_at1_healthy", 20515, 0.0),
         rec(d_good, "lung_at2_healthy", 20515, 0.0),
         # d_cancel: CM seeds are +0.08 and -0.08 -> signed mean 0.0, but mean(|srr|) = 0.08 -> MUST FAIL!
         rec(d_cancel, "mcf7_tahoe_proxy", 20515, +0.09),
-        rec(d_cancel, "cardiomyocyte_healthy", 20515, +0.08),
-        rec(d_cancel, "cardiomyocyte_healthy", 20516, -0.08),
+        rec(d_cancel, "mcf7_tahoe_proxy", 20516, +0.09),
+        rec(d_cancel, "cardiomyocyte_healthy", 20515, +0.08, n_tok=4000),
+        rec(d_cancel, "cardiomyocyte_healthy", 20516, -0.08, n_tok=4000),
         rec(d_cancel, "lung_at1_healthy", 20515, 0.0),
         rec(d_cancel, "lung_at2_healthy", 20515, 0.0),
         # d_incomp: missing lung_at2_healthy -> MUST FAIL complete_tissues!
         rec(d_incomp, "mcf7_tahoe_proxy", 20515, +0.09),
-        rec(d_incomp, "cardiomyocyte_healthy", 20515, 0.0),
+        rec(d_incomp, "mcf7_tahoe_proxy", 20516, +0.09),
+        rec(d_incomp, "cardiomyocyte_healthy", 20515, 0.0, n_tok=4000),
+        rec(d_incomp, "cardiomyocyte_healthy", 20516, 0.0, n_tok=4000),
         rec(d_incomp, "lung_at1_healthy", 20515, 0.0),
     ]
     jpath = tmp_path / "safety_edge.jsonl"
     jpath.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
 
     agg = safety_mod.aggregate_safety_jsonl(jpath)
-    # Provide a fake PRISM table measuring only d_good (clean), leaving others unmeasured
     fake_prism = pd.DataFrame([{
         "pert_iname": d_good["pert_iname"],
         "MCF7_raw_lfc": -0.2,
@@ -272,10 +281,11 @@ def test_safety_rejects_incomplete_tissues_and_sign_canceling_cm_seeds(tmp_path)
         "pancancer_adj_median_lfc": -0.05,
         "is_pan_cytotoxin": 0,
     }])
-    ranked, shortlist = safety_mod.rank_and_filter(agg, hub_df, prism_df=fake_prism, top_n=5)
+    ranked, shortlist, controls = safety_mod.rank_and_filter(agg, hub_df, prism_df=fake_prism, top_n=5)
     by_ik = ranked.set_index("inchikey")
 
     assert bool(by_ik.loc[d_good["inchikey"], "all_filters_pass"]) is True
+    assert bool(by_ik.loc[d_good["inchikey"], "cm_safety_evaluable"]) is True
     assert by_ik.loc[d_good["inchikey"], "prism_status"] == "measured"
 
     # Sign-canceling CM seeds MUST fail pass_cm_erbb2_neutral
@@ -290,6 +300,61 @@ def test_safety_rejects_incomplete_tissues_and_sign_canceling_cm_seeds(tmp_path)
     assert bool(by_ik.loc[d_incomp["inchikey"], "all_filters_pass"]) is False
 
 
+def test_gate_v3_hardened_shortlist_controls_and_cm_collapse():
+    short_p = RESULTS_DIR / "shortlist_final.csv"
+    smi_p = RESULTS_DIR / "shortlist_candidates.smi"
+    all_p = RESULTS_DIR / "safety_ranked_all.csv"
+    ctrl_p = RESULTS_DIR / "safety_controls_audit.csv"
+    if not short_p.is_file():
+        pytest.skip("Post-compute safety artifacts not present")
+
+    short_df = pd.read_csv(short_p)
+    all_df = pd.read_csv(all_p)
+    ctrl_df = pd.read_csv(ctrl_p)
+    smi_names = {
+        line.strip().split()[-1].lower()
+        for line in smi_p.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    short_names = set(short_df["drug_name"].astype(str).str.lower())
+
+    # (a) Controls, arsenic/non-organic, L1000-refuted, and low-seed-consistency drugs MUST be absent
+    forbidden = {
+        "sunitinib", "lovastatin", "alpelisib", "lapatinib", "doxorubicin",
+        "roxarsone", "resveratrol", "sonidegib", "tinidazole", "riociguat",
+        "rivastigmine", "flucytosine", "piroxicam", "caprylic-acid",
+    }
+    assert (short_names & forbidden) == set(), f"Forbidden drugs found in shortlist_final.csv: {short_names & forbidden}"
+    assert (smi_names & forbidden) == set(), f"Forbidden drugs found in shortlist_candidates.smi: {smi_names & forbidden}"
+    assert (short_df["control_tag"].isna() | (short_df["control_tag"].astype(str) == "")).all()
+    assert (short_df["mcf7_n_pos_seeds"] >= 2).all()
+    assert short_df["pass_organic_medchem"].all()
+    measured_l1000 = short_df["l1000_exp_erbb2_modz"].dropna()
+    assert (measured_l1000 >= 0.5).all()
+
+    # Controls exported cleanly to safety_controls_audit.csv
+    ctrl_names = set(ctrl_df["drug_name"].astype(str).str.lower())
+    assert {"sunitinib", "doxorubicin", "fulvestrant", "lapatinib", "alpelisib"}.issubset(ctrl_names)
+
+    # (b) CM OOD premature-EOS collapse detection flags <50-token runs (doxorubicin, doravirine)
+    by_name = all_df.set_index(all_df["drug_name"].astype(str).str.lower())
+    for cname in ("doxorubicin", "doravirine"):
+        assert by_name.loc[cname, "cm_median_tokens"] < 50
+        assert bool(by_name.loc[cname, "cm_safety_evaluable"]) is False
+        assert by_name.loc[cname, "cm_safety_status"] == "ood_collapsed_unassessed"
+        assert pd.isna(by_name.loc[cname, "cm_cardiotox_score_noncollapsed"])
+        assert pd.isna(by_name.loc[cname, "composite_score"])
+
+    # Evaluable candidates MUST strictly precede ood_collapsed_unassessed in shortlist_final.csv
+    eval_flags = list(short_df["cm_safety_evaluable"].astype(bool))
+    assert eval_flags == sorted(eval_flags, reverse=True)
+
+    # Post-hoc raw token markers extracted for Lung ILD and MCF-7 axis
+    for col in ("lung_ild_score", "lung_ild_up_count", "mcf7_MKI67_srr", "mcf7_TOP2A_srr", "mcf7_CDKN1A_srr", "mcf7_ERBB3_srr"):
+        assert col in all_df.columns and col in short_df.columns
+        assert all_df[col].notna().sum() == len(all_df)
+
+
 def test_cardiotox_panel_and_hdac6_liability_audit():
     dox_like = {
         "NPPA": {"dir": 1, "rank": 0, "srr": 0.10},
@@ -301,7 +366,12 @@ def test_cardiotox_panel_and_hdac6_liability_audit():
     assert sc_bad > 0.35 and len(hits_bad) == 4
     assert safety_mod.has_blocking_liability("hdac6_hsp90_trap")
     assert safety_mod.has_blocking_liability("hsp90_degrader")
+    assert safety_mod.has_blocking_liability("", control_tag="cardiotox_ctrl_tki")
     assert not safety_mod.has_blocking_liability("")
+    # RDKit organic medchem rejects arsenic in roxarsone
+    rox_audit = safety_mod.audit_organic_medchem("O=[N+]([O-])c1cc([As](=O)(O)O)ccc1O")
+    assert rox_audit["pass_organic_medchem"] is False
+    assert "As" in rox_audit["non_organic_elements"]
 
 
 # --------------------------------------------------------------------------- 6. Dry-run raw gzipped tokens, resume & per-stage provenance

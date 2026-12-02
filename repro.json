@@ -8,12 +8,12 @@
     "expected_runtime_minutes": 180
   },
   "environment": {
-    "python": "3.12.15",
+    "python": "3.13.5",
     "requirements": "requirements.txt",
-    "hardware": "Qualia Pro GPU (>=24 GB VRAM, bfloat16) for CellGemma inference; CPU (>=4 GB RAM) for data prep & verification"
+    "hardware": "Qualia Pro NVIDIA A100-SXM4-80GB (Python 3.12.15, BF16) for GPU inference; Local WSL CPU (Python 3.13.5, >=4 GB RAM) for data prep & verification"
   },
   "random_seed": 20515,
-  "deterministic_notes": "Fixed seed 20515 for Murcko-scaffold split, 1000x bootstrap CIs, and Stage 1 sampling (temperature=0.7, seeds 20515-20517 for multi-seed safety stability). Pinned google/cellgemma-e4b revision 6212145e0131d3744171739ea5232afc6aaa7c76.",
+  "deterministic_notes": "Fixed seed 20515 for Murcko-scaffold split, 1000x bootstrap CIs, and Stage 1 sampling (temperature=0.7, seeds 20515-20517 for multi-seed safety stability). Pinned google/cellgemma-e4b revision 6212145e0131d3744171739ea5232afc6aaa7c76. Split-session Qualia GPU env logged in results/run_provenance.json: Exp 1-3 used Python 3.12.15 + torch==2.15.0 + transformers==5.25.0; Exp 4 used Python 3.12.15 + torch==2.11.0+cu128 + transformers==5.25.1; local CPU post-processing and verification use Python 3.13.5 with pinned requirements.txt.",
   "datasets": [
     {
       "name": "cg_md_tahoe",
@@ -79,7 +79,7 @@
     },
     {
       "path": "src/safety_and_rank.py",
-      "sha256": "988d3c8dfb31ff9501bf600fcc5663d9a00f18861da5f7bebd8cb2390c1f441b"
+      "sha256": "01fdef97e4c0e4e080688e9644294b4d32c5d914d85e5076ed8c1e2d55c07d5e"
     },
     {
       "path": "src/prep_datasets.py",
@@ -91,15 +91,19 @@
     },
     {
       "path": "results/safety_summary.json",
-      "sha256": "a7f05384c2b6ab9364ae419894ec19a2a4a03fea80ae8d0786179c5b49b432a0"
+      "sha256": "f5a6bd4e1d9114dd9f5e3ab2515f7afbb05de99bc39f6836b0319d8ad210bbef"
     },
     {
       "path": "results/shortlist_final.csv",
-      "sha256": "37b0ff2ae2bca22a172a14d0ce3414808629ef541e30a1b3f5ff095702b60f6a"
+      "sha256": "588208bed232766b60a3daa504f1c564e4ba469958579505fa7e7dcb885f122c"
     },
     {
       "path": "results/shortlist_candidates.smi",
-      "sha256": "16301f35663a8359d9f37b5059d410acfadf12b76dc67516c1bc4b9ed4f10103"
+      "sha256": "1aba141482ba996026585dbbf17bbb68183a6100c27f7cf025f58e864ef85480"
+    },
+    {
+      "path": "results/safety_controls_audit.csv",
+      "sha256": "e1b585307178d46eea38d447c12c9368aa177f600dd65d32bb6afe940fcdd590"
     },
     {
       "path": "results/run_provenance.json",

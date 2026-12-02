@@ -1,10 +1,4 @@
-Oc1ccc(/C=C/c2cc(O)cc(O)c2)cc1	resveratrol
+Cn1c(=O)c2c(ncn2C[C@@H](O)CO)n(C)c1=O	dyphylline
 Cn1c(Cn2ccc(C(F)(F)F)c(Oc3cc(Cl)cc(C#N)c3)c2=O)n[nH]c1=O	doravirine
-CCN(CC)CCNC(=O)c1c(C)[nH]c(/C=C2\C(=O)Nc3ccc(F)cc32)c1C	sunitinib
-CCCCCCCC(=O)O	caprylic-acid
-O=[N+]([O-])c1cc([As](=O)(O)O)ccc1O	roxarsone
-CCS(=O)(=O)CCn1c([N+](=O)[O-])cnc1C	tinidazole
-CC(C)NC[C@@H](O)COc1cccc2[nH]c3ccccc3c12	carazolol
-COC(=O)N(C)c1c(N)nc(-c2nn(Cc3ccccc3F)c3ncccc23)nc1N	riociguat
-CC(C)NC[C@@H](O)c1cc(O)cc(O)c1	metaproterenol
-CCN(C)C(=O)Oc1cccc([C@H](C)N(C)C)c1	rivastigmine
+NC(=O)O[C@@H](Cn1ncnn1)c1ccccc1Cl	cenobamate
+Cc1nc2c([nH]1)CCN(C(=O)c1ccc(NC(=O)c3ccccc3-c3ccccc3)cc1)c1ccccc1-2	conivaptan
