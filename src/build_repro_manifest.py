@@ -60,6 +60,7 @@ def build_repro_manifest(
         "results/safety_summary.json",
         "results/shortlist_final.csv",
         "results/shortlist_candidates.smi",
+        "results/safety_controls_audit.csv",
         "results/run_provenance.json",
     ):
         p = base_dir / rel_out
@@ -110,13 +111,16 @@ def build_repro_manifest(
         "environment": {
             "python": py_ver,
             "requirements": requirements_file,
-            "hardware": "Qualia Pro GPU (>=24 GB VRAM, bfloat16) for CellGemma inference; CPU (>=4 GB RAM) for data prep & verification",
+            "hardware": "Qualia Pro NVIDIA A100-SXM4-80GB (Python 3.12.15, BF16) for GPU inference; Local WSL CPU (Python 3.13.5, >=4 GB RAM) for data prep & verification",
         },
         "random_seed": SEED,
         "deterministic_notes": (
             "Fixed seed 20515 for Murcko-scaffold split, 1000x bootstrap CIs, and Stage 1 sampling "
             "(temperature=0.7, seeds 20515-20517 for multi-seed safety stability). Pinned google/cellgemma-e4b "
-            "revision 6212145e0131d3744171739ea5232afc6aaa7c76."
+            "revision 6212145e0131d3744171739ea5232afc6aaa7c76. Split-session Qualia GPU env logged in "
+            "results/run_provenance.json: Exp 1-3 used Python 3.12.15 + torch==2.15.0 + transformers==5.25.0; "
+            "Exp 4 used Python 3.12.15 + torch==2.11.0+cu128 + transformers==5.25.1; local CPU post-processing "
+            "and verification use Python 3.13.5 with pinned requirements.txt."
         ),
         "datasets": datasets,
         "files": files_entries,
