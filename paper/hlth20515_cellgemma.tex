@@ -1,0 +1,351 @@
+\documentclass[11pt,reqno]{amsart}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{mathtools}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{etoolbox}
+\usepackage[
+    colorlinks=true,
+    linkcolor=blue!70!black,
+    citecolor=green!50!black,
+    urlcolor=blue!80!black,
+    pdftitle={Calibration, Failure Modes, and Dual-Organ Safety Screening of CellGemma for ERBB2 Upregulation in HER2-Low Breast Cancer},
+    pdfauthor={Immanuel A. Garibaldi}
+]{hyperref}
+\usepackage[margin=1.2in,footskip=28pt]{geometry}
+
+\linespread{1.15}
+\setlength{\parskip}{0.45\baselineskip}
+\renewcommand{\arraystretch}{1.18}
+\setlength{\intextsep}{14pt plus 3pt minus 2pt}
+\setlength{\textfloatsep}{16pt plus 3pt minus 2pt}
+\raggedbottom
+\urlstyle{tt}
+\def\UrlBreaks{\do\/\do\_\do\-\do\.\do\=\do\+}
+
+\makeatletter
+\g@addto@macro\normalsize{%
+    \setlength{\abovedisplayskip}{10pt plus 2pt minus 2pt}%
+    \setlength{\belowdisplayskip}{10pt plus 2pt minus 2pt}%
+    \setlength{\abovedisplayshortskip}{7pt plus 2pt minus 2pt}%
+    \setlength{\belowdisplayshortskip}{7pt plus 2pt minus 2pt}%
+}
+\patchcmd{\@maketitle}{\@setauthors}{\@setauthors\par\vspace{4pt}{\centering\normalfont\small ORCID: \href{https://orcid.org/0009-0007-9210-6599}{0009-0007-9210-6599}\par\vspace{2pt}December 3, 2026\par}}{}{}
+\makeatother
+
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}[section]
+\newtheorem{protocol}[definition]{Protocol}
+
+\theoremstyle{remark}
+\newtheorem{remark}[definition]{Remark}
+
+\numberwithin{equation}{section}
+
+\DeclareMathOperator{\TSI}{TSI}
+\DeclareMathOperator{\SRR}{SRR}
+\newcommand{\R}{\mathbb{R}}
+
+\title[CellGemma Calibration and Safety Screening for HER2-Low Breast Cancer]{Calibration, Failure Modes, and Dual-Organ Safety Screening of CellGemma for \emph{ERBB2} Upregulation in HER2-Low Breast Cancer}
+\author{Immanuel A. Garibaldi}
+\date{}
+
+\begin{document}
+
+\begin{abstract}
+I evaluate Google DeepMind's perturbation model \texttt{google/cellgemma-e4b} (revision \texttt{6212145e}) on small-molecule transcriptional upregulation of \emph{ERBB2} in HER2-low breast cancer (HLTH-20515). On a locked, Murcko-scaffold-disjoint LINCS L1000 MCF-7 benchmark (400 compounds, 143 unseen scaffolds, 24~h at $10\,\mu\mathrm{M}$), \emph{ERBB2} emission exhibits 78.5\% sparsity, yielding unconditional AUROC $0.557$ versus $0.661$ for Morgan-fingerprint Ridge regression and $0.644$ for mechanism-of-action means. Conditional on non-zero \emph{ERBB2} emissions ($n=86$), Stage~1 and Stage~2 outputs correlate with experimental $z$-scores after controlling for total gene count (partial Spearman $\rho=0.2798$, $p=0.0091$; partial Pearson $r=0.2563$, $p=0.0172$). Screening 2,251 launched drugs and 59 compounds across four tissues identifies three mechanistic failure modes (47.5\% token repetition, cross-seed instability, and 52.0\% primary cardiomyocyte premature-EOS collapse) and yields four caveated exploratory candidates (dyphylline, doravirine, cenobamate, conivaptan) with a minimal wet-lab falsification protocol.
+\end{abstract}
+
+\maketitle
+
+\section{Introduction}\label{sec:intro}
+
+Approximately 60\% of traditionally HER2-negative breast cancers exhibit HER2-low expression, defined by immunohistochemistry (IHC) $1+$ or IHC $2+$ with negative in situ hybridization, while an additional subset displays faint membrane staining in at most 10\% of tumor cells (IHC $>0$ to $<1+$)~\cite{curigliano2024}. The antibody--drug conjugate trastuzumab deruxtecan (T-DXd) targets surface HER2, encoded by \emph{ERBB2}, to deliver a membrane-permeable topoisomerase~I inhibitor payload (DXd) at a drug-to-antibody ratio near $8$, producing a bystander effect across heterogeneous tumor nests~\cite{curigliano2024}. Clinical deployment of T-DXd in HER2-low disease remains constrained by low baseline receptor density, intratumoral heterogeneity, acquired HER2 downregulation~\cite{mosele2023}, and on-target off-tumor toxicities: in DESTINY-Breast04, adjudicated drug-related interstitial lung disease (ILD) occurred in 12.1\% of patients (0.8\% fatal) and left ventricular dysfunction (LVD) occurred in 4.6\%, with grade 2--3 left ventricular ejection fraction decline in 13.2\%~\cite{curigliano2024}.
+
+Pharmacological pre-treatment with an approved small molecule that raises tumor \emph{ERBB2} expression could sensitize HER2-low lesions to T-DXd, provided the agent avoids elevating \emph{ERBB2} or injury pathways in healthy myocardium and pulmonary epithelium. Baseline adult tissue expression underscores this constraint: GTEx~v8 records median \emph{ERBB2} expression of $47.78$~TPM in lung, exceeding breast mammary tissue ($36.91$~TPM) and left ventricle ($21.17$~TPM), as documented in the prior HLTH-20515 specification audit~\cite{pr818}. In adult ventricular cardiomyocytes, endothelial NRG1 signals through ERBB4/ERBB2 heterodimers to maintain sarcomeric structure and oxidative metabolism; cardiomyocyte \emph{Erbb2} ablation induces dilated cardiomyopathy~\cite{crone2002,ozcelik2002,kitani2019}, whereas sustained adult \emph{ERBB2} activation triggers cardiomyocyte dedifferentiation, sarcomere disassembly, and hypertrophy~\cite{duva2015} while expanding the surface docking target for T-DXd.
+
+In this study, I execute an end-to-end calibration benchmark, mechanistic failure-mode audit, and dual-organ safety repurposing screen of Google DeepMind's open-weights perturbation model \nolinkurl{google/cellgemma-e4b} (Apache~2.0, pinned commit \texttt{6212145e}; full hash in~\cite{cellgemma2026}) on problem HLTH-20515. All outputs remain computational predictions and require laboratory verification prior to biological interpretation. My principal empirical findings are threefold:
+\begin{enumerate}
+    \item \emph{Calibration benchmark ($n=400$ unseen-scaffold MCF-7 L1000 compounds):} \nolinkurl{google/cellgemma-e4b} surpasses the constant mean-shift baseline (\texttt{B0}, AUROC $0.500$) with strictly positive bootstrap confidence intervals, yet trails scaffold-disjoint ECFP4 Morgan Ridge regression (\texttt{B1}, AUROC $0.6611$) and mechanism-of-action means (\texttt{B2}, AUROC $0.6443$) unconditionally (Stage~1 AUROC $0.5490$; Stage~2 AUROC $0.5569$) due to 78.5\% zero-emission sparsity on \emph{ERBB2}. Conditional on non-zero emissions ($n=86$), Stage~1 and Stage~2 predictions retain significant concordance after partialling out total predicted differentially expressed gene (DEG) count (Stage~1 partial $\rho=0.2798$, $p=0.0091$; Stage~2 partial $r=0.2563$, $p=0.0172$).
+    \item \emph{Mechanistic failure modes:} Inspecting 3,369 NVIDIA A100-80GB inference runs reveals (i)~47.5\% raw token repetition saturating the 8,192-token generation limit across 100\% of benchmark runs, (ii)~cross-seed sampling instability (interquartile full-DEG Jaccard $0.27$--$0.36$, MCF-7 mean $0.313$) accompanied by an L1000-refuted resveratrol attractor, and (iii)~premature end-of-sequence (EOS) collapse on out-of-distribution primary human cardiomyocytes (92/177 runs below 50 tokens; median 22 tokens; length--cardiotoxicity Spearman $\rho=0.8124$, $p=7.54\times 10^{-43}$).
+    \item \emph{Hardened exploratory shortlist:} Enforcing cardiomyocyte evaluability gating, control separation, multi-seed consistency, L1000 concordance, organic medicinal chemistry rules, and confounder-adjusted PRISM viability reduces 2,251 screened approved compounds to four exploratory candidates: dyphylline (the sole cardiomyocyte-evaluable survivor, accompanied by a lung ILD marker signal) and three cardiomyocyte-collapsed unassessed drugs (doravirine, cenobamate, and mixed-sign L1000-concordant conivaptan).
+\end{enumerate}
+
+Section~\ref{sec:methods} states the formal scoring definitions, dataset calibration procedures, and confounding safeguards. Section~\ref{sec:benchmark} presents the locked 400-compound calibration benchmark. Section~\ref{sec:failures} quantifies the three mechanistic failure modes. Section~\ref{sec:shortlist} details the sequential filtering attrition, exploratory shortlist, pharmacokinetic bounds, and biological caveats. Section~\ref{sec:protocol} specifies the minimal wet-lab falsification protocol and computational verification status.
+
+\section{Formal Definitions, Datasets, and Calibration}\label{sec:methods}
+
+\subsection{Dataset Provenance and Confounding Safeguards}
+Every external dataset is pinned by HTTPS URL and SHA-256 digest in \texttt{data/dataset\_manifest.json}. Inspection of NCBI GEO \texttt{GSE70138\_Broad\_LINCS\_gene\_info.txt.gz} verifies that \emph{ERBB2} (Entrez ID 2064) is one of the 978 directly measured L1000 landmark genes (\texttt{pr\_is\_lm = 1}), alongside \emph{EGFR} (1956) and \emph{ERBB3} (2065). From the SigCom LINCS 2021 chemical perturbagen release (\texttt{l1000\_cp}), I retrieved all deduplicated Level~5 Characteristic Direction signatures strictly within the single matched stratum of 24~h exposure at $10\,\mu\mathrm{M}$ across MCF-7, BT-20, and MDA-MB-231, eliminating staggered harvest-time and dose pooling confounders~\cite{graveyard20586}. Deduplication removed 5,673 pagination duplicates from 17,475 raw records, yielding 4,498 unique AWS S3 TSV profiles and 2,338 unique valid-SMILES MCF-7 compounds. Within each signature, the standardized \emph{ERBB2} shift $z_{\mathrm{L1000}}$ is computed across all 12,328 measured genes.
+
+Small-molecule candidates derive from the Broad Drug Repurposing Hub (\texttt{Launched} and \texttt{Phase 3} compounds plus curated positive, negative, and cardiotoxicity controls; 2,886 unique desalted parent structures, of which 2,719 pass RDKit single-fragment, PAINS, and synthetic-accessibility checks). Each structure is mapped to its canonical Bemis--Murcko scaffold. Partitioning the 2,338 MCF-7 compounds by whole scaffold at fixed seed $20515$ yields a locked training set of 1,938 compounds (1,551 scaffolds) and an evaluation set of 400 compounds (143 scaffolds, zero scaffold overlap, 50 upregulators with $z_{\mathrm{L1000}} \ge 1.5$ and 50 downregulators with $z_{\mathrm{L1000}} \le -1.5$). Because \texttt{google/cellgemma-e4b} was fine-tuned on ten public perturbation datasets including L1000 without publishing a held-out compound manifest~\cite{cellgemma2026}, I frame the L1000 evaluation transparently as a retrospective calibration benchmark rather than a zero-shot claim.
+
+Cell-line viability cross-checks combine PRISM Repurposing 19Q4 (4,517 compounds across 578 lines, including MCF-7, MDA-MB-231, MDA-MB-468, and T-47D) with DepMap 24Q4 \texttt{Model.csv} and \texttt{ModelCondition.csv}. Following the culture-media and proliferation-rate confounding audit of HLTH-20177~\cite{graveyard20177}, I compute media- and growth-rate-adjusted viability residuals by subtracting half the basal-media group mean (\texttt{FormulationID} class: RPMI, DMEM, EMEM, McCoy, or other) and half the per-line median log-fold change across all 4,686 drugs. Unmeasured compounds are tagged \texttt{prism\_status = unmeasured} rather than imputed to zero.
+
+\subsection{Baseline Expression Calibration and Stage 1/2 Inference}
+Single-cell healthy tissue baselines derive from the Human Protein Atlas v24 Single-Cell Atlas (aggregated from primary Heart Cell Atlas and Human Lung Cell Atlas cohorts) for adult cardiomyocytes, alveolar type~1 (AT1) cells, and alveolar type~2 (AT2) cells, while breast cancer baselines derive from HPA v24 Cell Line RNA-seq for MCF-7, MDA-MB-231, BT-20, and SK-BR-3. Inspection of \texttt{google/cellgemma-e4b} \texttt{controls\_sample.json} confirms that the \texttt{tahoe} single-cell decoder expects $\sum_g \mathrm{expm1}(x_g) = 1543.0$ across its 19,720-gene universe, whereas the bulk \texttt{l1000} decoder \texttt{BatchNorm1d} input expects L1000 Level~3 scale ($\mu = 7.7254$, $\sigma = 2.7428$). Accordingly, I normalize all \texttt{tahoe} baselines over the 19,720-gene universe to $\sum_g \mathrm{expm1}(x_g) = 1543.0$ (yielding top-1,000 \texttt{Source} versus \texttt{Mean Global} overlaps of 971--982/1,000) and map library-size-normalized $\log(1 + 10^4 f_g)$ MCF-7 expression linearly onto $(\mu = 7.7254, \sigma = 2.7428)$, clipped at zero (overlap 951/1,000; baseline \emph{ERBB2} $= 8.574$).
+
+All GPU runs use the verbatim non-conversational Gemma~4 prompt wrapper with \nolinkurl{add_special_tokens=False}, \nolinkurl{do_sample=True}, \nolinkurl{temperature=0.7}, \nolinkurl{pad_token_id=0}, and \nolinkurl{eos_token_id=[1, 106]} (including \texttt{<turn|>}). Stage~2 \texttt{ExpressionDecoder} reconstruction filters Stage~1 tokens strictly to the matched decoder's gene universe prior to computing rank and list length. Because Stage~2 MLPs do not transfer across assays~\cite{cellgemma2026}, all primary cardiomyocyte and lung AT1/AT2 safety evaluations rely exclusively on assay-portable Stage~1 residual gene lists.
+
+\subsection{Formal Scoring Definitions}
+Let $U = (u_0, u_1, \dots, u_{m-1})$ and $D = (d_0, d_1, \dots, d_{\ell-1})$ denote the deduplicated, rank-ordered lists of upregulated (\texttt{+GENE}) and downregulated (\texttt{-GENE}) residual genes emitted in a Stage~1 generation.
+
+\begin{definition}[Signed Reciprocal Rank]\label{def:srr}
+For any gene symbol $g$ and rank damping constant $k_0 = 10$, the signed reciprocal rank $\SRR(g; U, D) \in [-0.1, 0.1]$ is defined by
+\begin{equation}\label{eq:srr}
+    \SRR(g; U, D) \coloneqq
+    \begin{cases}
+        +(r + k_0)^{-1} & \text{if } g = u_r \in U, \\
+        -(r + k_0)^{-1} & \text{if } g = d_r \in D, \\
+        0 & \text{otherwise.}
+    \end{cases}
+\end{equation}
+\end{definition}
+
+Let $\mathcal{S} = \{20515, 20516, 20517\}$ index the three Monte Carlo seeds of Experiment~4, and let $s_{t,k}(g) \coloneqq \SRR(g; U_{t,k}, D_{t,k})$ denote the score for tissue $t \in \{\mathrm{MCF7}, \mathrm{CM}, \mathrm{AT1}, \mathrm{AT2}\}$ and seed $k \in \mathcal{S}$.
+
+\begin{definition}[Cardiomyocyte Evaluability and Cardiotoxicity Score]\label{def:cm-gate}
+Let $L_{\mathrm{CM},k}$ be the generated token length for cardiomyocyte seed $k$, and let $\mathcal{S}_{\mathrm{nc}} \coloneqq \{k \in \mathcal{S} : L_{\mathrm{CM},k} \ge 500\}$ denote the non-collapsed seed subset. A compound is \emph{cardiomyocyte-evaluable} if $|\mathcal{S}_{\mathrm{nc}}| \ge 2$ and is labeled \texttt{ood\_collapsed\_unassessed} otherwise. Let $\mathcal{P}_{\mathrm{tox}}$ denote the 27-gene, seven-module cardiotoxicity panel (wall stress: \emph{NPPA}, \emph{NPPB}, \emph{MYH7}, \emph{MYH6}; sarcomere: \emph{TNNT2}, \emph{TNNI3}, \emph{TTN}, \emph{ACTN2}, \emph{MYBPC3}; mitochondrial metabolism: \emph{PPARGC1A}, \emph{CPT1B}, \emph{SLC2A4}; injury/proteotoxic: \emph{GDF15}, \emph{HSPA1A}; p53/apoptosis: \emph{CDKN1A}, \emph{BAX}, \emph{BBC3}, \emph{CASP3}, \emph{FAS}, \emph{MDM2}; ER stress: \emph{DDIT3}, \emph{ATF3}, \emph{ATF4}, \emph{HSPA5}; and ERBB/NRG axis: \emph{ERBB2}, \emph{ERBB4}, \emph{NRG1}) with adverse direction $\delta_g \in \{+1, -1, 0\}$ and weight $w_g > 0$~\cite{burridge2016,sharma2017,kitani2019}. The per-seed toxicity score is
+\begin{equation}\label{eq:cardiotox}
+    C_k \coloneqq \sum_{g \in \mathcal{P}_{\mathrm{tox}}} w_g \cdot
+    \begin{cases}
+        |s_{\mathrm{CM},k}(g)| & \text{if } \delta_g = 0, \\
+        \max(0,\, \delta_g\, s_{\mathrm{CM},k}(g)) & \text{if } \delta_g \in \{+1, -1\}.
+    \end{cases}
+\end{equation}
+The non-collapsed cardiotoxicity score is $\bar{C}_{\mathrm{nc}} \coloneqq |\mathcal{S}_{\mathrm{nc}}|^{-1} \sum_{k \in \mathcal{S}_{\mathrm{nc}}} C_k$ when $|\mathcal{S}_{\mathrm{nc}}| \ge 1$, and undefined ($\mathrm{NaN}$) when $|\mathcal{S}_{\mathrm{nc}}| = 0$.
+\end{definition}
+
+\begin{definition}[Two-Sided Tumor-Selectivity Index]\label{def:tsi}
+To prevent opposite-sign cardiomyocyte seeds from cancelling in an arithmetic mean, define the absolute cardiomyocyte \emph{ERBB2} shift and the maximal pulmonary upward shift by
+\begin{align*}
+    \bar{a}_{\mathrm{CM}} &\coloneqq \frac{1}{|\mathcal{S}_{\mathrm{eff}}|} \sum_{k \in \mathcal{S}_{\mathrm{eff}}} \bigl|s_{\mathrm{CM},k}(\mathrm{ERBB2})\bigr|, \\
+    u_{\mathrm{Lung}} &\coloneqq \max_{t \in \{\mathrm{AT1}, \mathrm{AT2}\}} \frac{1}{|\mathcal{S}|} \sum_{k \in \mathcal{S}} \max\bigl(0,\, s_{t,k}(\mathrm{ERBB2})\bigr),
+\end{align*}
+using $\mathcal{S}_{\mathrm{eff}} = \mathcal{S}_{\mathrm{nc}}$ when evaluable and $\mathcal{S}$ otherwise. With $\bar{s}_{\mathrm{MCF7}} \coloneqq |\mathcal{S}|^{-1} \sum_{k \in \mathcal{S}} s_{\mathrm{MCF7},k}(\mathrm{ERBB2})$, the combined selectivity index and composite ranking score are
+\begin{equation}\label{eq:tsi}
+    \TSI_{\mathrm{comb}} \coloneqq \bar{s}_{\mathrm{MCF7}} - \bar{a}_{\mathrm{CM}} - \tfrac{1}{2} u_{\mathrm{Lung}},
+    \qquad
+    Q \coloneqq
+    \begin{cases}
+        \TSI_{\mathrm{comb}} - \tfrac{1}{2} \bar{C}_{\mathrm{nc}} & \text{if } |\mathcal{S}_{\mathrm{nc}}| \ge 2, \\
+        \mathrm{NaN} & \text{otherwise.}
+    \end{cases}
+\end{equation}
+\end{definition}
+
+Defining $Q = \mathrm{NaN}$ for collapsed cardiomyocyte runs guarantees that zero-emission collapsed runs never outrank evaluable compounds.
+
+\section{Scaffold-Disjoint MCF-7 Calibration Benchmark}\label{sec:benchmark}
+
+Experiments~1 and~2 executed on an NVIDIA A100-SXM4-80GB GPU in \texttt{bfloat16} precision using \texttt{max\_new\_tokens = 8192} and seed $20515$. Experiment~1 verified end-to-end Stage~1 and Stage~2 (\texttt{l1000}) execution on 10 curated biological controls ($3$ predicted \emph{ERBB2} up, $1$ down, $6$ neutral). Experiment~2 evaluated all 400 locked unseen-scaffold MCF-7 L1000 compounds against three comparators trained exclusively on the disjoint 1,938-compound training set: constant mean-shift (\texttt{B0}), 2048-bit ECFP4 Morgan fingerprint RidgeCV (\texttt{B1}, selected $\alpha = 464.16$), and MOA-class mean (\texttt{B2}). Table~\ref{tab:benchmark} reports metrics with 1,000-replicate bootstrap 95\% confidence intervals.
+
+\begin{table}[htbp]
+\centering
+\caption{Locked LINCS L1000 MCF-7 \emph{ERBB2} calibration benchmark (24~h, $10\,\mu\mathrm{M}$, 143 unseen Murcko scaffolds, 50 upregulators $z \ge 1.5$). Unconditional rows evaluate all $n=400$ compounds; conditional rows evaluate the $n=86$ compounds with non-zero Stage~1 \emph{ERBB2} emission.}\label{tab:benchmark}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Model / Subset & $n$ & Pearson $r$ & 95\% CI / $p$ & Spearman $\rho$ & 95\% CI / $p$ & AUROC & Top-10 \\
+\midrule
+B0: Mean-Shift & 400 & $0.0000$ & $[0.000,\,0.000]$ & $0.0000$ & $[0.000,\,0.000]$ & $0.5000$ & $0.125$ \\
+B1: ECFP4 RidgeCV & 400 & $0.1618$ & $[0.051,\,0.272]$ & $0.1459$ & $[0.048,\,0.243]$ & $0.6611$ & $0.300$ \\
+B2: MOA-Mean & 400 & $0.1732$ & $[0.065,\,0.285]$ & $0.1961$ & $[0.102,\,0.290]$ & $0.6443$ & $0.000$ \\
+\midrule
+CellGemma S1 (all) & 400 & $0.1041$ & $[0.031,\,0.178]$ & $0.1213$ & $[0.023,\,0.224]$ & $0.5490$ & $0.200$ \\
+CellGemma S2 (all) & 400 & $0.1136$ & $[0.028,\,0.198]$ & $0.1084$ & $[0.011,\,0.212]$ & $0.5569$ & $0.200$ \\
+\midrule
+CellGemma S1 (nz) & 86 & $0.2149$ & $p = 0.0469$ & $0.2198$ & $p = 0.0420$ & --- & --- \\
+CellGemma S2 (nz) & 86 & $0.2340$ & $p = 0.0301$ & $0.2018$ & $p = 0.0625$ & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Unconditionally across $n=400$ compounds, \nolinkurl{google/cellgemma-e4b} beats the constant mean-shift baseline \texttt{B0} with strictly positive 95\% confidence intervals for both Stage~1 $\SRR$~\eqref{eq:srr} ($r=0.1041$, $\rho=0.1213$) and Stage~2 LFC ($r=0.1136$, $\rho=0.1084$). However, CellGemma trails both supervised baselines \texttt{B1} (AUROC $0.6611$) and \texttt{B2} (AUROC $0.6443$) on single-gene \emph{ERBB2} ranking. The primary driver is emission sparsity: \emph{ERBB2} appears in only 86 of 400 Stage~1 generations (59 upregulated, 27 downregulated), leaving 314 compounds (78.5\%) tied at zero residual shift.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_benchmark_calibration.pdf}
+\caption{MCF-7 L1000 \emph{ERBB2} benchmark calibration. (a)~Spearman $\rho$ with 95\% bootstrap confidence intervals comparing baselines (\texttt{B0}--\texttt{B2}) against unconditional ($n=400$) and conditional non-zero ($n=86$) CellGemma predictions. (b)~Experimental L1000 \emph{ERBB2} $z$-score versus Stage~2 predicted LFC across the $n=86$ non-zero emissions, illustrating preserved concordance after controlling for total predicted DEG count.}\label{fig:benchmark}
+\end{figure}
+
+Conditional on the $n=86$ non-zero emissions (Figure~\ref{fig:benchmark}b), linear and rank concordance double relative to the unconditional benchmark (Stage~1: $r=0.2149$, $\rho=0.2198$; Stage~2: $r=0.2340$, $\rho=0.2018$). To rule out confounding by overall transcriptional perturbation magnitude (total emitted DEG count $|U| + |D|$), I computed partial correlations residualized on $|U| + |D|$: concordance strengthens under adjustment for both Stage~1 (partial Spearman $\rho = 0.2798$, $p = 0.0091$) and Stage~2 (partial Pearson $r = 0.2563$, $p = 0.0172$). Thus, CellGemma carries genuine gene-specific \emph{ERBB2} signal whenever \emph{ERBB2} enters its active output list, whereas its 78.5\% omission rate limits recall on a single-target screening task.
+
+\section{Mechanistic Failure Modes of \texttt{google/cellgemma-e4b}}\label{sec:failures}
+
+Across all four GPU stages (Experiment~1: 10 runs; Experiment~2: 400 runs; Experiment~3: 2,251 MCF-7 screens at \texttt{max\_new\_tokens = 4096}; Experiment~4: 708 four-tissue $\times$ three-seed runs), auditing the archived raw Stage~1 token streams (\texttt{results/*\_raw\_tokens.jsonl.gz}) exposes three systematic failure modes (Figure~\ref{fig:failures}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_failure_modes.pdf}
+\caption{Mechanistic failure modes in \texttt{google/cellgemma-e4b} raw outputs. (a)~Generated token-length histograms showing premature-EOS collapse in primary cardiomyocytes (92/177 runs $<50$ tokens) versus full-budget saturation in MCF-7. (b)~Length-confounded cardiotoxicity artifact in cardiomyocytes ($\rho = 0.8124$, $p = 7.54\times 10^{-43}$), where collapsed doxorubicin ($22$ tokens) and doravirine ($4$ tokens) produce spurious near-zero toxicity scores. (c)~Pairwise full-DEG Jaccard similarity across seeds 20515--20517 in all four tissues.}\label{fig:failures}
+\end{figure}
+
+\subsection{Autoregressive Token Repetition and Budget Saturation}
+Despite passing the exact Gemma~4 stop tokens \texttt{eos\_token\_id = [1, 106]}, 400/400 (100\%) Experiment~2 runs, 2,217/2,251 (98.5\%) Experiment~3 runs, and 583/708 (82.3\%) Experiment~4 runs hit \texttt{max\_new\_tokens} without terminating. Parsing raw benchmark token streams reveals an overall token repetition rate of 47.5\% across full-corpus emissions (benchmark mean 47.2\%, median 47.4\% duplicate \texttt{+GENE}/\texttt{-GENE} tokens). Repeated gene tokens exhaust the 8,192-token context window before lower-rank genes can be emitted, directly contributing to the 78.5\% \emph{ERBB2} omission rate while leaving deduplicated rank order intact.
+
+\subsection{Cross-Seed Sampling Instability and False-Positive Attractors}
+Evaluating 59 compounds across three Monte Carlo seeds ($20515$--$20517$, \texttt{temperature = 0.7}) yields low-to-moderate cross-seed overlap of full predicted DEG sets (Figure~\ref{fig:failures}c): pairwise Jaccard similarity spans an interquartile range of $0.27$--$0.36$ in MCF-7 (mean $0.313$, median $0.318$), $0.463$ in lung AT1, $0.431$ in lung AT2, and $0.092$ (median $0.007$) in cardiomyocytes. Of 48 non-control top screen hits forwarded to Experiment~4, only 17 (35.4\%) reproduced positive MCF-7 \emph{ERBB2} emission in at least two of three seeds. Moreover, single-seed attractors can persist across all three seeds without experimental support: resveratrol ranked first in the unfiltered safety table ($3/3$ positive MCF-7 seeds, $\bar{s}_{\mathrm{MCF7}} = +0.0293$, $\TSI_{\mathrm{comb}} = +0.0293$), yet experimental L1000 MCF-7 measurements show weak induction ($z_{\mathrm{L1000}} = +0.370 < 0.5$). Conversely, among the 11 audited reference controls (Table~\ref{tab:controls}), strong experimental \emph{ERBB2} upregulators fulvestrant ($z_{\mathrm{L1000}} = +2.747$) and trametinib ($z_{\mathrm{L1000}} = +1.308$) yielded $0/3$ positive MCF-7 seeds under the \texttt{tahoe} prompt, while known cardiotoxin sunitinib ($3/3$ positive, $z_{\mathrm{L1000}} = +0.880$) escaped naive toxicity ranking prior to control separation.
+
+\begin{table}[htbp]
+\centering
+\caption{Audit of the 11 reference controls in Experiment~4 (archived in \nolinkurl{results/safety_controls_audit.csv}); all controls are excluded from the repurposing shortlist.}\label{tab:controls}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llcccl@{}}
+\toprule
+Control Drug & Assigned Role & MCF-7 (+/-) & L1000 $z$ & CM Med.\ Tok & CM Status \\
+\midrule
+sunitinib & Cardiotox TKI & 3 / 0 & $+0.880$ & 590 & \texttt{evaluable} \\
+epirubicin & Anthracycline & 0 / 1 & $-1.885$ & 8192 & \texttt{evaluable} \\
+doxorubicin & Anthracycline & 0 / 1 & $+0.326$ & 22 & \texttt{ood\_collapsed} \\
+sorafenib & Cardiotox TKI & 0 / 0 & --- & 10 & \texttt{ood\_collapsed} \\
+fulvestrant & Pos.\ ctrl (ER+ SERD) & 0 / 0 & $+2.747$ & 4 & \texttt{ood\_collapsed} \\
+trametinib & Pos.\ ctrl (MEKi) & 0 / 0 & $+1.308$ & 8 & \texttt{ood\_collapsed} \\
+alpelisib & Pos.\ ctrl (PI3K$\alpha$i) & 2 / 0 & --- & 20 & \texttt{ood\_collapsed} \\
+entinostat & Pos.\ ctrl (Class I HDACi) & 0 / 2 & $-1.493$ & 70 & \texttt{ood\_collapsed} \\
+lapatinib & HER2 stabilizer~\cite{scaltriti2009} & 1 / 0 & $-0.703$ & 20 & \texttt{ood\_collapsed} \\
+lovastatin & Statin CAV-1 control & 2 / 1 & $+0.199$ & 10 & \texttt{ood\_collapsed} \\
+tanespimycin & Neg.\ ctrl (HSP90i) & 2 / 0 & $+2.883$ & 20 & \texttt{ood\_collapsed} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Out-of-Distribution Primary Cardiomyocyte Premature-EOS Collapse}
+In Experiment~4, 92 of 177 cardiomyocyte generations (52.0\%) emitted \texttt{<turn|>} after fewer than 50 tokens (overall median 22 tokens; collapsed-subset median 10 tokens), whereas lung AT1/AT2 and MCF-7 prompts almost never collapsed (Figure~\ref{fig:failures}a). Because post-mitotic adult ventricular cardiomyocytes lie far outside CellGemma's cancer- and immune-heavy perturbation fine-tuning distribution, premature termination creates a severe false-safety artifact: raw cardiomyocyte token length correlates strongly with both tracked panel gene count ($\rho = 0.8399$, $p = 2.62\times 10^{-48}$) and raw cardiotoxicity score~\eqref{eq:cardiotox} ($\rho = 0.8124$, $p = 7.54\times 10^{-43}$; Figure~\ref{fig:failures}b). Under an ungated pipeline, anthracycline cardiotoxin doxorubicin (median 22 tokens, raw score $0.0$) and antiretroviral doravirine (median 4 tokens, raw score $0.0$) appear falsely cardiac-safe. Applying the evaluability gate of Definition~\ref{def:cm-gate} ($L_{\mathrm{CM},k} \ge 500$ in $\ge 2/3$ seeds) identifies 34/59 drugs as \nolinkurl{ood_collapsed_unassessed} and restricts cardiac safety scoring to the 25/59 evaluable compounds.
+
+\section{Hardened Repurposing Screen and Exploratory Shortlist}\label{sec:shortlist}
+
+Experiment~3 screened 2,251 \texttt{sci\_check}-clean approved drugs on MCF-7 (\texttt{tahoe\_1543} baseline), yielding 281 compounds with positive \emph{ERBB2} emission ($\SRR > 0$), 66 downregulated, and 1,904 neutral. Forwarding the top 50 hits plus 9 additional controls ($n=59$ total) into the four-tissue $\times$ three-seed Experiment~4 safety screen and applying the hardened Gate~V3 cascade (Figure~\ref{fig:shortlist}a) eliminates:
+\begin{itemize}
+    \item 11 reference controls (exported to \texttt{results/safety\_controls\_audit.csv}), leaving 48 candidates;
+    \item 31 compounds failing multi-seed MCF-7 consistency ($<2/3$ positive seeds), leaving 17;
+    \item 4 L1000-refuted compounds with measured $z_{\mathrm{L1000}} < 0.5$ (resveratrol $+0.370$, sonidegib $+0.369$, flucytosine $-1.488$, piroxicam $-1.539$), leaving 13;
+    \item 7 compounds failing deterministic RDKit organic medicinal-chemistry (elements limited to C, H, N, O, S, P, F, Cl, Br, I; zero Brenk \nolinkurl{heavy_metal}; $\mathrm{QED} \ge 0.25$; Lipinski $\le 1$) or systemic-route criteria (including arsenical veterinary additive roxarsone, dietary caprylic-acid, neuromuscular paralytic succinylcholine-chloride, topical diethyltoluamide and tacalcitol, endogenous acetylcholine, and ester-prodrug antibiotic cefditoren-pivoxil), leaving 6;
+    \item 2 compounds failing PRISM cytotoxicity or non-collapsed cardiomyocyte toxicity thresholds (pan-cytotoxin albendazole and anticoagulant phenprocoumon with $\bar{C}_{\mathrm{nc}} = 0.0541 > 0.05$), leaving 4 exploratory candidates.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_filtering_and_shortlist.pdf}
+\caption{Hardened Gate~V3 filtering funnel and candidate profile. (a)~Sequential compound attrition from 2,719 clean Repurposing Hub drugs down to 4 exploratory candidates and 1 cardiomyocyte-evaluable survivor. (b)~MCF-7 \emph{ERBB2} $\SRR$ of the four hardened survivors contrasted against rejected controls and false positives.}\label{fig:shortlist}
+\end{figure}
+
+Table~\ref{tab:shortlist} summarizes all four exploratory candidates. Every compound passes \texttt{sci\_check.py} with zero PAINS or Brenk alerts, yet each carries explicit, non-negligible limitations that preclude clinical extrapolation without wet-lab testing.
+
+\begin{table}[htbp]
+\centering
+\caption{Hardened exploratory shortlist (\nolinkurl{results/shortlist_final.csv}, 4/59 compounds passing all Gate~V3 filters; zero PAINS or Brenk alerts). Evaluable candidates strictly precede cardiomyocyte-collapsed unassessed entries.}\label{tab:shortlist}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcccccccccc@{}}
+\toprule
+Drug & MCF-7 & CM (nc;\,tok) & $\bar{C}_{\mathrm{nc}}$ & $\TSI_{\mathrm{comb}}$ & $Q$ & L1000 & PRISM & ILD & QED & $C_{\max}$ ($\mu$M) \\
+\midrule
+dyphylline & 3/0 & \texttt{eval} (2/3;\,8192) & $0.0111$ & $+0.0029$ & $-0.0026$ & --- & $+0.59$ & $0.0420$ & 0.646 & $40$--$70$ \\
+doravirine & 3/0 & \texttt{coll} (0/3;\,4) & $\mathrm{NaN}$ & $+0.0039$ & $\mathrm{NaN}$ & --- & --- & $0.0036$ & 0.691 & $\approx 2.3$ \\
+cenobamate & 2/0 & \texttt{coll} (0/3;\,274) & $\mathrm{NaN}$ & $+0.0019$ & $\mathrm{NaN}$ & --- & --- & $0.0037$ & 0.897 & $100$--$170$ \\
+conivaptan & 2/1$^\dagger$ & \texttt{coll} (1/3;\,256) & $0.0353$ & $+0.0052$ & $\mathrm{NaN}$ & $+1.169$ & $+0.32$ & $0.0030$ & 0.297 & $\approx 1.2$ \\
+\bottomrule
+\end{tabular}
+\par\vspace{3pt}{\footnotesize $^\dagger$Mixed-sign MCF-7 seeds (2 positive, 1 negative); ``---'' denotes unmeasured in L1000 or PRISM. Lung ILD sums upward $\SRR$ across \emph{COL1A1}, \emph{GDF15}, \emph{TGFB1}, \emph{SERPINE1}, \emph{CDKN1A}, \emph{IL6}, \emph{CTSB}. PRISM reports HLTH-20177-adjusted MCF-7 LFC.}
+\end{table}
+
+\subsection{Candidate-Level and Mechanistic Caveats}
+\begin{enumerate}
+    \item \emph{Cardiomyocyte collapse and negative composite margin:} Only dyphylline (an oral xanthine bronchodilator and PDE4/adenosine antagonist) achieves cardiomyocyte evaluability ($2/3$ non-collapsed seeds, $\bar{C}_{\mathrm{nc}} = 0.0111$). Its composite score~\eqref{eq:tsi} is slightly negative ($Q = -0.00264$) because $\TSI_{\mathrm{comb}} = +0.00292$ is modest relative to $\frac{1}{2}\bar{C}_{\mathrm{nc}} = 0.00556$, and its post-hoc lung AT1/AT2 injury score is elevated (\nolinkurl{lung_ild_score} $= 0.0420$, driven by \texttt{+COL1A1}, \texttt{+TGFB1}, \texttt{+GDF15}, \texttt{+CDKN1A}, and \texttt{+CTSB}). Doravirine, cenobamate, and conivaptan remain \nolinkurl{ood_collapsed_unassessed} in myocardium; conivaptan additionally shows mixed-sign MCF-7 seeds ($2$ up, $1$ down), although it is the sole shortlisted compound with positive experimental L1000 MCF-7 confirmation ($z_{\mathrm{L1000}} = +1.1686$) and predicted \texttt{+ERBB3} co-induction.
+    \item \emph{Pharmacokinetic gap ($C_{\max}$ versus $10\,\mu\mathrm{M}$):} All virtual screens used $10\,\mu\mathrm{M}$ to match LINCS L1000. Clinical human plasma $C_{\max}$ covers $10\,\mu\mathrm{M}$ for dyphylline ($\approx 40$--$70\,\mu\mathrm{M}$) and cenobamate ($\approx 100$--$170\,\mu\mathrm{M}$ at 400~mg/day), whereas steady-state $C_{\max}$ is below $10\,\mu\mathrm{M}$ for doravirine ($\approx 2.3\,\mu\mathrm{M}$) and intravenous conivaptan ($\approx 1.2\,\mu\mathrm{M}$, roughly $8\times$ lower than the modeled concentration).
+    \item \emph{Alveolar macrophage and \emph{CTSB}-mediated ILD limitation:} T-DXd-induced pneumonitis involves target-independent Fc$\gamma$R uptake by alveolar macrophages and lysosomal cathepsin~B (\emph{CTSB}) cleavage of the tetrapeptide linker releasing free DXd into lung parenchyma. Epithelial AT1/AT2 baseline profiling monitors on-target epithelial \emph{ERBB2} and fibrotic stress markers (including epithelial \emph{CTSB}), yet cannot substitute for macrophage co-culture or in vivo pulmonary safety testing.
+    \item \emph{G1 cell-cycle arrest versus topoisomerase~I payload synergy:} Because DXd induces replication-dependent double-strand breaks during S-phase, a drug that upregulates \emph{ERBB2} while arresting cells in G1 could blunt T-DXd cytotoxicity. Post-hoc MCF-7 marker extraction shows \texttt{+MKI67} ($0.0053$) alongside \texttt{+CDKN1A} ($0.0123$) for dyphylline, \texttt{+CDKN1A} ($0.0008$) for doravirine, \texttt{+MKI67} ($0.0016$) for cenobamate, and \texttt{+MKI67} ($0.0029$) with \texttt{-TOP2A} ($0.0004$) for conivaptan, making simultaneous cell-cycle profiling mandatory in vitro.
+\end{enumerate}
+
+\section{Minimal Wet-Lab Falsification Protocol and Verification}\label{sec:protocol}
+
+\begin{protocol}[Minimal In Vitro Falsification Assay for HLTH-20515 Candidates]\label{prot:falsification}
+To test any of the four exploratory candidates (dyphylline, doravirine, cenobamate, conivaptan) against DMSO vehicle and positive controls (fulvestrant $1\,\mu\mathrm{M}$ for ER+ lines; lapatinib $1\,\mu\mathrm{M}$ for surface HER2 stabilization):
+\begin{enumerate}
+    \item \emph{Tumor \emph{ERBB2} and surface HER2 assay:} Treat HER2-low luminal MCF-7 and T-47D plus HER2-zero MDA-MB-231 cells in biological triplicate across clinically bounded concentrations ($0.3$, $1$, $3$, and $10\,\mu\mathrm{M}$) for 24~h and 72~h. Quantify \emph{ERBB2}/\emph{ERBB3} mRNA by RT-qPCR, plasma-membrane HER2 mean fluorescence intensity (MFI) by non-permeabilized flow cytometry (trastuzumab-APC), and S-phase fraction (EdU/PI) to detect G1 arrest.
+    \item \emph{T-DXd sensitization assay:} Pre-treat for 24--48~h followed by a 72~h T-DXd dose--response curve (CellTiter-Glo) in the presence and absence of candidate drug to measure $\mathrm{IC}_{50}$ fold-sensitization and Bliss synergy score.
+    \item \emph{Human iPSC-derived cardiomyocyte (hiPSC-CM) and lung counter-screen:} Treat beating human iPSC-CMs (and primary human alveolar epithelial/macrophage co-cultures) across the same concentration range for 48~h; measure beat-rate/contractility impedance, ATP viability, and RT-qPCR expression of \emph{ERBB2}, \emph{ERBB4}, \emph{NPPA}, \emph{NPPB}, \emph{GDF15}, and \emph{CTSB}.
+\end{enumerate}
+\emph{Falsification criteria:} A candidate is refuted if (a)~surface HER2 MFI increases by $<1.5$-fold (or fails to lower T-DXd $\mathrm{IC}_{50}$ by $\ge 2$-fold) at $\le 3\times$ human clinical $C_{\max}$, (b)~EdU S-phase fraction drops by $>50\%$ causing T-DXd antagonism, or (c)~hiPSC-CM viability/contractility decreases by $>20\%$ or cardiomyocyte \emph{ERBB2} mRNA rises by $>1.3$-fold (or drops by $>30\%$).
+\end{protocol}
+
+\subsection{Computational Verification and Reproducibility}
+All code, locked data manifests, GPU outputs, raw gzipped token archives, and analysis tables reside in the version-controlled repository \nolinkurl{hlth-20515-cellgemma} (verified at commit \texttt{83aa80d}). Split-session GPU provenance is recorded in \nolinkurl{results/run_provenance.json} (NVIDIA A100-SXM4-80GB, Python~3.12.15, \texttt{bfloat16}; Experiments~1--3 on PyTorch~2.15.0 and Transformers~5.25.0; Experiment~4 on PyTorch~2.11.0+cu128 and Transformers~5.25.1), while local data preparation and verification ran on Python~3.13.5 with strictly pinned \nolinkurl{requirements.txt}. Mechanical checks pass with zero warnings: the 14-test verification suite (\texttt{make test}, \nolinkurl{tests/test_verifiers.py}) passes 14/14 assertions, and the upstream in-silico validator (\nolinkurl{tools/sci_check.py}) passes 3/3 artifacts (\nolinkurl{repro.json}, \nolinkurl{results/shortlist_candidates.smi}, and \nolinkurl{results/shortlist_final.csv}) with 100\% SHA-256 verification and zero PAINS or Brenk alerts.
+
+\begin{thebibliography}{12}
+
+\bibitem{burridge2016}
+P.~W. Burridge, Y.~F. Li, E.~Matsa, H.~Wu, S.-G. Ong, A.~Sharma, A.~Holmstr\"om, A.~C. Chang, M.~J. Coronado, A.~D. Ebert, et~al.,
+\emph{Human induced pluripotent stem cell-derived cardiomyocytes recapitulate the predilection of breast cancer patients to doxorubicin-induced cardiotoxicity},
+Nature Medicine \textbf{22} (2016), no.~5, 547--556, PMID~27122751.
+
+\bibitem{cellgemma2026}
+Google DeepMind,
+\emph{CellGemma (\texttt{google/cellgemma-e4b}): Predicting transcriptional responses to diverse perturbations},
+Hugging Face Model Repository, commit \texttt{6212145e0131d3744171739ea5232afc6aaa7c76}, Apache~2.0, 2026,
+\url{https://huggingface.co/google/cellgemma-e4b}.
+
+\bibitem{crone2002}
+S.~A. Crone, Y.-Y. Zhao, L.~Fan, Y.~Gu, S.~Minamisawa, Y.~Liu, K.~L. Peterson, J.~Chen, R.~Kahn, G.~Condorelli, J.~Ross~Jr., K.~R. Chien, and K.-F. Lee,
+\emph{ErbB2 is essential in the prevention of dilated cardiomyopathy},
+Nature Medicine \textbf{8} (2002), no.~5, 459--465, PMID~11984589.
+
+\bibitem{curigliano2024}
+G.~Curigliano, R.~Dent, H.~Earle, S.~Modi, P.~Tarantino, G.~Viale, and S.~M. Tolaney,
+\emph{Open questions, current challenges, and future perspectives in targeting human epidermal growth factor receptor 2-low breast cancer},
+ESMO Open \textbf{9} (2024), no.~4, 102989, \url{https://doi.org/10.1016/j.esmoop.2024.102989}.
+
+\bibitem{duva2015}
+G.~D'Uva, A.~Aharonov, M.~Lauriola, D.~Kain, Y.~Yahalom-Ronen, S.~Carvalho, K.~Weisinger, E.~Bassat, D.~Rajchman, O.~Yifa, et~al.,
+\emph{ERBB2 triggers mammalian heart regeneration by promoting cardiomyocyte dedifferentiation and proliferation},
+Nature Cell Biology \textbf{17} (2015), no.~5, 627--638, PMID~25848746.
+
+\bibitem{pr818}
+\texttt{jakeybakeypants},
+\emph{Spec audit of HLTH-20515 (HER2-low breast cancer benchmark, ClinicalTrials.gov v2, GTEx v8 ERBB2 baselines, and IHC 0/1+ discordance)},
+Unsolved Science PR~\#818, merged 2026-11-30, \url{https://github.com/Okidoki9903/unsolved-science/pull/818}.
+
+\bibitem{kitani2019}
+T.~Kitani, S.-G. Ong, C.~K. Lam, J.~W. Rhee, J.~Z. Zhang, A.~Oikonomopoulos, N.~Ma, L.~Tian, J.~Lee, M.~L. Telli, et~al.,
+\emph{Human-induced pluripotent stem cell model of trastuzumab-induced cardiac dysfunction in patients with breast cancer},
+Circulation \textbf{139} (2019), no.~21, 2451--2465, PMID~30866650.
+
+\bibitem{mosele2023}
+F.~Mosele, A.~Deluche, A.~Lusque, L.~Le~Bescond, T.~Filleron, Y.~Pradat, J.~Ducoulombier, B.~Pistilli, T.~Bachelot, A.~Viret, et~al.,
+\emph{Trastuzumab deruxtecan in metastatic breast cancer with variable HER2 expression: the phase 2 DAISY trial},
+Nature Medicine \textbf{29} (2023), no.~8, 2110--2120.
+
+\bibitem{ozcelik2002}
+C.~Ozcelik, B.~Erdmann, B.~Pilz, N.~Wettschureck, S.~Britsch, N.~H\"ubner, K.~R. Chien, C.~Birchmeier, and A.~N. Garratt,
+\emph{Conditional mutation of the ErbB2 (HER2) receptor in cardiomyocytes leads to dilated cardiomyopathy},
+Proceedings of the National Academy of Sciences \textbf{99} (2002), no.~13, 8880--8885, PMID~12072561.
+
+\bibitem{graveyard20177}
+\texttt{r3l1c7},
+\emph{HLTH-20177 graveyard audit: unadjusted 2D DepMap culture-media and cell-line doubling-time confounding},
+Unsolved Science Graveyard, 2026, \texttt{submissions/graveyard/HLTH-20177/}.
+
+\bibitem{graveyard20586}
+\texttt{r3l1c7},
+\emph{HLTH-20586 graveyard audit: staggered harvest-time pooling confounder in GEO GSE275727},
+Unsolved Science Graveyard, 2026, \texttt{submissions/graveyard/HLTH-20586/}.
+
+\bibitem{scaltriti2009}
+M.~Scaltriti, C.~Verma, M.~Guzman, J.~Jimenez, J.~L. Parra, K.~Pedersen, D.~J. Smith, S.~Landolfi, S.~Ramon~y~Cajal, J.~Arribas, and J.~Baselga,
+\emph{Lapatinib, a HER2 tyrosine kinase inhibitor, induces stabilization and accumulation of HER2 and potentiates trastuzumab-dependent cell cytotoxicity},
+Oncogene \textbf{28} (2009), no.~6, 803--814, PMID~19060928.
+
+\bibitem{sharma2017}
+A.~Sharma, P.~W. Burridge, W.~L. McKeithan, R.~Serrano, P.~Shukla, N.~Sayed, J.~M. Churko, T.~Kitani, H.~Wu, A.~Holmstr\"om, et~al.,
+\emph{High-throughput screening of tyrosine kinase inhibitor cardiotoxicity with human induced pluripotent stem cells},
+Science Translational Medicine \textbf{9} (2017), no.~377, eaaf2584, PMID~28179477.
+
+\end{thebibliography}
+
+\end{document}
