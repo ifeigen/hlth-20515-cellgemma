@@ -9,6 +9,7 @@ import sys
 
 import matplotlib
 matplotlib.use("Agg")
+from matplotlib.patches import Patch
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -47,22 +48,39 @@ GRAY = "#7F7F7F"
 DARK = "#222222"
 
 
+def _partial_pearson_df(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> tuple[float, float]:
+    """Partial Pearson r controlling for z with exact df = n - 3."""
+    rx = x - np.polyval(np.polyfit(z, x, 1), z)
+    ry = y - np.polyval(np.polyfit(z, y, 1), z)
+    r = float(np.corrcoef(rx, ry)[0, 1])
+    df = len(x) - 3
+    t_stat = r * np.sqrt(df / max(1e-15, 1.0 - r * r))
+    p_val = float(2.0 * stats.t.sf(abs(t_stat), df))
+    return r, p_val
+
+
 def make_fig1() -> None:
     bm = json.loads((RESULTS_DIR / "benchmark_metrics.json").read_text(encoding="utf-8"))
     joined = pd.read_csv(RESULTS_DIR / "benchmark_l1000_joined.csv")
+    bm_raw = pd.DataFrame(
+        [json.loads(l) for l in (RESULTS_DIR / "benchmark_l1000_mcf7.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
+    )
+    bm_raw["n_degs"] = bm_raw["n_up_genes"] + bm_raw["n_down_genes"]
+    joined = joined.merge(bm_raw[["inchikey", "n_degs"]], on="inchikey", how="left")
     nz = joined[joined["cg_erbb2_srr"] != 0.0].copy()
+    sparsity_pct = (1.0 - len(nz) / len(joined)) * 100.0
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.0, 3.9), gridspec_kw={"width_ratios": [1.15, 1.0]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 4.0), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
-    # Panel A: Benchmark comparison (Spearman rho & AUROC with 95% CIs)
+    # Panel A: Benchmark comparison (Spearman rho with 95% CIs)
     labels = [
         "B0: Mean-Shift",
         "B1: ECFP4 Ridge",
         "B2: MOA-Mean",
         "CellGemma S1\n(all n=400)",
         "CellGemma S2\n(all n=400)",
-        "CellGemma S1\n(non-zero n=86)",
-        "CellGemma S2\n(non-zero n=86)",
+        f"CellGemma S1\n(non-zero n={len(nz)})",
+        f"CellGemma S2\n(non-zero n={len(nz)})",
     ]
     rhos = [
         bm["B0_mean_shift"]["spearman_rho"],
@@ -113,6 +131,7 @@ def make_fig1() -> None:
     # Panel B: Conditional n=86 Stage 2 LFC vs Experimental ERBB2 modz
     x = nz["cg_erbb2_lfc"].values
     y = nz["ERBB2_modz"].values
+    z_degs = nz["n_degs"].values
     up_mask = nz["cg_erbb2_srr"].values > 0
     ax2.scatter(x[up_mask], y[up_mask], color=BLUE, alpha=0.78, s=26, edgecolor="white", linewidth=0.4, label=f"Stage 1 +ERBB2 (n={int(up_mask.sum())})")
     ax2.scatter(x[~up_mask], y[~up_mask], color=VERMILION, alpha=0.78, s=26, edgecolor="white", linewidth=0.4, label=f"Stage 1 -ERBB2 (n={int((~up_mask).sum())})")
@@ -120,18 +139,32 @@ def make_fig1() -> None:
     xs = np.linspace(x.min(), x.max(), 100)
     ax2.plot(xs, slope * xs + intercept, color=DARK, linewidth=1.2, linestyle="-")
     ax2.axhline(0.0, color=GRAY, linewidth=0.7, linestyle=":")
-    ax2.axhline(1.5, color=GREEN, linewidth=0.7, linestyle="--", alpha=0.7)
-    ax2.text(x.min() + 0.02, 1.62, "ERBB2 up threshold (z = +1.5)", fontsize=7.5, color=GREEN)
+    ax2.axhline(1.5, color=GREEN, linewidth=0.7, linestyle="--", alpha=0.75)
+    ax2.text(x.max() + 0.12, 1.66, "ERBB2 up threshold (z = +1.5)", ha="right", fontsize=7.4, color=GREEN)
+    ax2.set_xlim(x.min() - 0.45, x.max() + 0.35)
+    ax2.set_ylim(y.min() - 0.45, y.max() + 2.55)
     ax2.set_xlabel("CellGemma Stage 2 predicted ERBB2 LFC (l1000 decoder)")
     ax2.set_ylabel("Experimental L1000 MCF-7 ERBB2 z-score")
-    ax2.set_title("(b) Conditional concordance on non-zero emissions (n = 86 / 400)")
-    ax2.legend(loc="lower right", frameon=True, framealpha=0.9)
+    ax2.set_title(f"(b) Conditional concordance on non-zero emissions (n = {len(nz)} / {len(joined)})")
+    ax2.legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=7.6)
+
     r_val, p_val = stats.pearsonr(x, y)
+    pr_s2, pp_s2 = _partial_pearson_df(x, y, z_degs)
+    pr_s1_rho, pp_s1_rho = _partial_pearson_df(
+        stats.rankdata(nz["cg_erbb2_srr"].values),
+        stats.rankdata(y),
+        stats.rankdata(z_degs),
+    )
     ax2.text(
-        0.03, 0.96,
-        f"r = {r_val:.4f} (p = {p_val:.4f})\npartial r | DEGs = 0.2563 (p = 0.0172)\n78.5% zero-emission sparsity",
-        transform=ax2.transAxes, va="top", fontsize=7.8,
-        bbox=dict(boxstyle="round,pad=0.3", facecolor="white", edgecolor="#CCCCCC", alpha=0.92),
+        0.025, 0.975,
+        (
+            f"S2 r = {r_val:.4f} (p = {p_val:.4f})\n"
+            f"S2 partial r | DEGs = {pr_s2:.4f} (p = {pp_s2:.4f})\n"
+            f"S1 partial $\\rho$ | DEGs = {pr_s1_rho:.4f} (p = {pp_s1_rho:.4f})\n"
+            f"{sparsity_pct:.1f}% zero-emission sparsity"
+        ),
+        transform=ax2.transAxes, ha="left", va="top", fontsize=7.0,
+        bbox=dict(boxstyle="round,pad=0.28", facecolor="white", edgecolor="#CCCCCC", alpha=0.94),
     )
 
     fig.tight_layout(w_pad=2.0)
@@ -190,9 +223,10 @@ def make_fig2() -> None:
     ax2.scatter(x_tok[coll_mask], y_tox[coll_mask], color=VERMILION, alpha=0.65, s=20, label="Collapsed (<500 tok)")
     ax2.scatter(x_tok[~coll_mask], y_tox[~coll_mask], color=BLUE, alpha=0.65, s=20, label="Non-collapsed (>=500)")
     ax2.set_xscale("log")
+    ax2.set_ylim(-0.01, 0.215)
     ax2.axvline(500, color=GREEN, linestyle=":", linewidth=1.1)
     # Annotate key examples (median across seeds)
-    for dname, dx, dy in [("doravirine", 1.3, 0.012), ("doxorubicin", 1.4, 0.032), ("dyphylline", 0.14, 0.014)]:
+    for dname, dx, dy in [("doravirine", 1.25, 0.020), ("doxorubicin", 1.35, 0.044), ("dyphylline", 0.09, 0.024)]:
         sub = cm[cm["drug_name"].str.lower() == dname]
         if len(sub) > 0:
             xm = float(sub["n_generated_tokens"].median())
@@ -202,19 +236,21 @@ def make_fig2() -> None:
                 xy=(xm, ym),
                 xytext=(xm * dx, ym + dy),
                 fontsize=7.3,
-                arrowprops=dict(arrowstyle="->", color=DARK, lw=0.6),
+                arrowprops=dict(arrowstyle="->", color=DARK, lw=0.65),
             )
     rho_t, p_t = stats.spearmanr(x_tok, y_tox)
+    exp_p = int(np.floor(np.log10(p_t)))
+    mant_p = p_t / (10.0 ** exp_p)
     ax2.text(
-        0.04, 0.96,
-        f"Spearman $\\rho$ = {rho_t:.4f}\n($p = 7.5 \\times 10^{{-43}}$)",
-        transform=ax2.transAxes, va="top", fontsize=7.8,
+        0.03, 0.97,
+        f"Spearman $\\rho$ = {rho_t:.4f}\n($p = {mant_p:.2f} \\times 10^{{{exp_p}}}$)",
+        transform=ax2.transAxes, va="top", fontsize=7.6,
         bbox=dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor="#CCCCCC", alpha=0.92),
     )
     ax2.set_xlabel("CM generated tokens (log scale)")
     ax2.set_ylabel("Raw CM cardiotoxicity score")
     ax2.set_title("(b) Length-Confounded Cardiotoxicity")
-    ax2.legend(loc="lower right", frameon=True, framealpha=0.9, fontsize=7.3)
+    ax2.legend(loc="upper left", bbox_to_anchor=(0.01, 0.77), frameon=True, framealpha=0.92, fontsize=7.2)
 
     # Panel C: Cross-seed Jaccard boxplots across 4 tissues
     t_order = ["mcf7_tahoe_proxy", "cardiomyocyte_healthy", "lung_at1_healthy", "lung_at2_healthy"]
@@ -224,8 +260,8 @@ def make_fig2() -> None:
     for patch, col in zip(bp["boxes"], [BLUE, VERMILION, ORANGE, GREEN]):
         patch.set_facecolor(col)
         patch.set_alpha(0.65)
-    ax3.set_ylabel("Pairwise full-DEG Jaccard (seeds 20515--20517)")
-    ax3.set_ylim(-0.02, 0.72)
+    ax3.set_ylabel("Pairwise full-DEG Jaccard (seeds 20515\u201320517)")
+    ax3.set_ylim(-0.02, 0.88)
     ax3.set_title("(c) Cross-Seed Sampling Instability")
     for idx, vals in enumerate(data_j, 1):
         ax3.text(idx, np.median(vals) + 0.03, f"{np.median(vals):.2f}", ha="center", fontsize=7.5, color=DARK)
@@ -265,15 +301,17 @@ def make_fig3() -> None:
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.5, 4.0), gridspec_kw={"width_ratios": [1.15, 1.0]})
 
-    # Panel A: Horizontal log-scale attrition bar chart
+    # Panel A: Horizontal log-scale attrition bar chart (anchor left=0.5 so log-scale bars render cleanly)
     y = np.arange(len(stages))
     bar_cols = [GRAY, GRAY, BLUE, BLUE, ORANGE, ORANGE, ORANGE, ORANGE, PURPLE, GREEN]
-    ax1.barh(y, counts, color=bar_cols, alpha=0.85, height=0.66, edgecolor=DARK, linewidth=0.5)
+    left_base = 0.5
+    widths = [c - left_base for c in counts]
+    ax1.barh(y, widths, left=left_base, color=bar_cols, alpha=0.85, height=0.66, edgecolor=DARK, linewidth=0.5)
     ax1.set_xscale("log")
     ax1.set_yticks(y)
     ax1.set_yticklabels(stages)
     ax1.invert_yaxis()
-    ax1.set_xlim(0.7, 9000)
+    ax1.set_xlim(left_base, 9000)
     ax1.set_xlabel("Compound count (log scale)")
     ax1.set_title("(a) Gate V3 Sequential Filtering Attrition")
     for i, c in enumerate(counts):
@@ -296,7 +334,7 @@ def make_fig3() -> None:
     ax2.invert_yaxis()
     ax2.set_xlabel("Mean MCF-7 ERBB2 Stage 1 SRR ($\\times 10^{-3}$)")
     ax2.set_title("(b) Hardened Shortlist vs. Rejected Controls/False Positives")
-    ax2.set_xlim(-5, 42)
+    ax2.set_xlim(-4, 52)
 
     tags = [
         "PASS (CM eval., ILD 0.042)",
@@ -305,12 +343,27 @@ def make_fig3() -> None:
         "PASS* (mixed, L1000 +1.17)",
         "REJ: L1000 +0.37 < 0.5",
         "REJ: cardiotox TKI ctrl",
-        "REJ: As metal / vet",
+        "REJ: 1/3 seeds; As metal",
         "REJ: anthracycline ctrl",
     ]
     for i, (val, tag) in enumerate(zip(mcf_srr, tags)):
         xpos = max(val, 0.0) + 0.8
-        ax2.text(xpos, i, tag, va="center", fontsize=7.4, color=DARK)
+        ax2.text(xpos, i, tag, va="center", fontsize=7.3, color=DARK)
+
+    legend_handles = [
+        Patch(facecolor=GREEN, edgecolor=DARK, alpha=0.85, label="PASS: CM-evaluable"),
+        Patch(facecolor=ORANGE, edgecolor=DARK, alpha=0.85, label="PASS*: CM collapsed (unassessed)"),
+        Patch(facecolor=VERMILION, edgecolor=DARK, alpha=0.85, label="REJ: Control / filter fail"),
+    ]
+    ax2.legend(
+        handles=legend_handles,
+        loc="upper center",
+        bbox_to_anchor=(0.48, -0.19),
+        ncol=2,
+        frameon=True,
+        framealpha=0.94,
+        fontsize=7.2,
+    )
 
     fig.tight_layout(w_pad=1.8)
     fig.savefig(FIG_DIR / "fig3_filtering_and_shortlist.pdf", bbox_inches="tight")
