@@ -1,0 +1,135 @@
+# Slide 1
+HLTH-20515: CELLGEMMA & HER2-LOW BREAST CANCER
+Calibration, Failure Modes, and Dual-Organ Safety Screening
+\
+Evaluating google/cellgemma-e4b for small-molecule ERBB2
+upregulation, auditing 3,369 A100 runs, and screening
+2,251 launched drugs for T-DXd sensitization.
+\
+Immanuel A. Garibaldi
+
+# Slide 2
+1. WHAT IS HER2-LOW BREAST CANCER? (Curigliano et al., 2024)
+\
+~60% of traditionally HER2-negative breast cancers are
+HER2-low (IHC 1+ or IHC 2+ with negative ISH).
+\
+Trastuzumab deruxtecan (T-DXd) targets surface HER2
+(encoded by ERBB2) to deliver a topoisomerase I payload.
+\
+Clinical bottlenecks (DESTINY-Breast04 / DAISY):
+- Low baseline receptor density & acquired downregulation.
+- Severe on-target off-tumor toxicities:
+  12.1% interstitial lung disease (ILD, 0.8% fatal)
+  4.6% left ventricular dysfunction (LVD)
+- Healthy lung (47.8 TPM) > breast (36.9) > heart (21.2).
+
+# Slide 3
+2. WHAT I AM TRYING TO DO (HLTH-20515)
+\
+Goal: Find an approved small molecule that raises tumor
+ERBB2 expression to sensitize HER2-low lesions to T-DXd—
+WITHOUT elevating ERBB2 or injury markers in healthy
+cardiomyocytes or lung epithelium.
+\
+Approach:
+Benchmark and stress-test Google DeepMind's open-weight
+perturbation model (google/cellgemma-e4b, rev 6212145e)
+end-to-end before trusting any repurposing hit.
+
+# Slide 4
+3. PIPELINE OUTLINE (3,369 A100-SXM4-80GB Runs)
+\
+- Step 1: Calibration Benchmark (Exp 1-2)
+  400 unseen-scaffold MCF-7 L1000 drugs (24 h @ 10 uM).
+- Step 2: Mechanistic Failure-Mode Audit
+  Raw Stage 1 token streams across all 3,369 GPU runs.
+- Step 3: Repurposing Screen & Gate V3 Cascade (Exp 3-4)
+  2,251 launched drugs -> 59-drug 4-tissue x 3-seed screen.
+- Step 4: Minimal Wet-Lab Falsification Protocol
+  Concrete in vitro & hiPSC-CM refutation criteria.
+
+# Slide 5
+STEP 1: SCAFFOLD-DISJOINT MCF-7 BENCHMARK
+\
+Locked LINCS L1000 benchmark (400 drugs, 143 unseen
+Murcko scaffolds, zero overlap with 1,938-drug train set):
+\
+- Unconditional (n = 400):
+  CellGemma S2 AUROC 0.557 (S1 0.549) trails simple
+  ECFP4 Ridge (0.661) and MOA-mean (0.644) baselines.
+  Cause: 78.5% zero-emission sparsity on ERBB2 (314/400).
+- Conditional on non-zero ERBB2 emissions (n = 86):
+  Signal survives controlling for total DEG count:
+  S1 partial rho = 0.280 (p = 0.0095)
+  S2 partial r   = 0.256 (p = 0.0179)
+
+# Slide 6
+@1of4_benchmark.png
+
+# Slide 7
+STEP 2: THREE MECHANISTIC FAILURE MODES
+\
+Auditing 3,369 archived raw token streams exposed:
+\
+1. Token repetition & budget saturation:
+   36.7% pooled duplicate tokens (47.2% mean in Exp 2),
+   hitting the 8,192-token cap on 100% of benchmark runs.
+2. Cross-seed sampling instability:
+   MCF-7 full-DEG Jaccard mean 0.313; only 17/48 top hits
+   reproduce in >= 2/3 seeds (resveratrol false attractor).
+3. OOD cardiomyocyte premature-EOS collapse:
+   92/177 heart runs emit <turn|> in < 50 tokens (med 22).
+   Length vs. cardiotoxicity rho = 0.812 (p = 7.5e-43),
+   making doxorubicin (22 tok) look falsely cardiac-safe.
+
+# Slide 8
+@2of4_failure_modes.png
+
+# Slide 9
+STEP 3: HARDENED REPURPOSING SCREEN (GATE V3)
+\
+2,251 launched drugs -> 281 ERBB2+ -> 59 in 4-tissue
+x 3-seed safety screen (MCF-7, CM, Lung AT1, Lung AT2).
+\
+Gate V3 removes: 11 controls, < 2/3 MCF-7 seeds, L1000
+refuted (z < 0.5), non-organic/non-systemic, PRISM/CM tox.
+\
+4 caveated exploratory survivors:
+- dyphylline:  sole CM-evaluable (2/3 nc), ILD signal 0.042
+- doravirine:  CM-collapsed (unassessed), Cmax,u ~0.54 uM
+- cenobamate:  CM-collapsed (unassessed), Cmax,u 40-89 uM
+- conivaptan:  CM-collapsed, mixed MCF-7, L1000 +1.17,
+               99% protein-bound (~800x below 10 uM)
+
+# Slide 10
+@3of4_filtering_funnel.png
+
+# Slide 11
+STEP 4: MINIMAL WET-LAB FALSIFICATION PROTOCOL
+\
+Test dyphylline, doravirine, cenobamate, conivaptan vs.
+DMSO, fulvestrant (1 uM), and lapatinib (1 uM):
+\
+- Tumor assay (MCF-7, T-47D, MDA-MB-231; 0.3-10 uM):
+  ERBB2/ERBB3 RT-qPCR, surface HER2 flow cytometry,
+  EdU/PI S-phase check (G1 arrest blunts DXd), T-DXd IC50.
+- Safety counter-screen (hiPSC-CM + alveolar/macrophage):
+  Beat-rate impedance, ATP viability, ERBB2/NPPA/CTSB.
+\
+Refuted if surface HER2 < 1.5x at <= 3x unbound Cmax,u,
+S-phase drops > 50%, or hiPSC-CM viability drops > 20%.
+
+# Slide 12
+CONCLUSION & VERIFIED DELIVERABLES
+\
+CellGemma carries real conditional ERBB2 signal (n = 86),
+but raw outputs cannot be used ungated for drug safety
+without repetition, multi-seed, and OOD-length controls.
+\
+All outputs remain computational and require wet-lab
+verification before any biological interpretation.
+\
+- 13-page AMS LaTeX preprint (v1.0.0, 0 LaTeX warnings)
+- 14/14 pytest + 3/3 sci_check + 100% SHA-256 verified
+- Full 3,369 A100 raw token logs & hardened
